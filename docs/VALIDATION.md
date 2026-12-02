@@ -10,6 +10,7 @@
 - 透過公開 HTTPS 檢查首頁、初篩頁、public.json、初篩 JSON／CSV、sitemap、robots 及頁面連結，皆回傳 HTTP 200。公開資料未含版本全文／完整 diff、原始 runtime prompt 或 API Key。
 - 桌面瀏覽器實際確認首頁版面與初篩頁，可見分類、理由與原文節錄；尚未完成手機實機 QA。
 - YouTube 金鑰尚未設定，影音收集未驗證；排程可能延遲，完整查核需依每日額度分批續跑。
+- 續跑下載明確指定所選加密備份的 `workflow_run.id` 並解壓至固定目錄；若備份缺少原始工作編號就停止，避免從空白狀態重新開始。下載參數依 [download-artifact v4 官方文件](https://github.com/actions/download-artifact/blob/v4/README.md) 設定，歷史與每日配額持續保留。
 
 ## 2026-12-02 Gemini 設定紀錄
 

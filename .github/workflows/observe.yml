@@ -67,7 +67,12 @@ jobs:
             });
             const previous = artifacts.filter(a => a.name === 'observatory-encrypted-state' && !a.expired)
               .sort((a,b) => b.id-a.id)[0];
+            if (previous && !previous.workflow_run?.id) {
+              core.setFailed('Encrypted state has no originating workflow run. Refusing to reset history.');
+              return;
+            }
             core.setOutput('id', previous?.id || '');
+            core.setOutput('run_id', previous?.workflow_run?.id || '');
             const remembered = await github.rest.actions.listWorkflowRuns({
               owner: context.repo.owner, repo: context.repo.repo,
               workflow_id: 'observe.yml', status: 'success', per_page: 1
@@ -82,7 +87,9 @@ jobs:
         with:
           artifact-ids: ${{ steps.previous.outputs.id }}
           github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.run_id }}
           path: work/restore
+          merge-multiple: true
       - name: Restore encrypted state
         id: restore
         if: steps.previous.outputs.id != ''
