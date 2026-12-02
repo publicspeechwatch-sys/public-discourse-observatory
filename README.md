@@ -2,7 +2,7 @@
 
 可部署至 GitHub Pages 的台灣公共言論觀測 MVP。Python 收集公開 RSS、保存 SQLite 新聞版本、執行 Gemini 六代理兩輪查核，輸出 HTML／JSON／CSV。查核憲章原文保存在 [CHARTER.md](CHARTER.md)。
 
-**目前交付狀態：程式與靜態網站已建立，真實收錄 27 篇新聞；尚未公開部署。未取得 Gemini／YouTube API 金鑰，沒有把模擬模型輸出當成查核結果。** 詳細測試與限制見 [docs/VALIDATION.md](docs/VALIDATION.md)，來源實測見 [docs/SOURCES.md](docs/SOURCES.md)。
+**目前交付狀態：程式與靜態網站已建立，真實收錄 27 篇新聞；尚未公開部署。Gemini 金鑰已存入 GitHub Secrets，2026-12-02 的雲端生成連線測試成功；YouTube API 金鑰仍待設定，正式新聞查核流程尚未實測。沒有把模擬模型輸出當成查核結果。** 詳細測試與限制見 [docs/VALIDATION.md](docs/VALIDATION.md)，來源實測見 [docs/SOURCES.md](docs/SOURCES.md)。
 
 ## 部署：必要設定
 
@@ -87,7 +87,7 @@ dist/                       建置後可部署網站（Git 忽略）
 
 一個完整主張需要 6＋6＋1＝13 次查核呼叫，另有每篇 1 次主張擷取及 1 次反極化分析。若一篇只有一個主張、沒有重試，合計約 15 次；會分多輪續跑。這是程式呼叫數推算，不是免費吞吐量實測。Token、實際配額、失敗、影片與證據缺漏可能讓主張跨日處理或無法判定。
 
-**本次實測 AI 處理量為 0**：未提供金鑰，因此沒有實測 Gemini 免費 RPD/RPM、影音理解成功率、每日可完成主張數或結論品質。新聞端到端實測為一次收錄 24 篇、24 個永久事件頁；不能據此宣稱可每天完整查核全台政治新聞。
+**正式主張查核實測量仍為 0**：2026-12-02 已使用 GitHub Secret 完成一次小型 Gemini JSON 生成測試，確認金鑰與設定模型可用；尚未實測免費 RPD/RPM、影音理解成功率、每日可完成主張數或結論品質。AI Studio 的配額頁當時回傳權限不足，未把本地限制當成平台保證。新聞端到端實測為一次收錄 24 篇、24 個永久事件頁；不能據此宣稱可每天完整查核全台政治新聞。
 
 目前選用 `gemini-3.5-flash-lite`，官方文件於 2026-11-30 確認有免費 input/output 層。免費 API 不啟用 Google Search grounding；模型建議網址並不等於有搜尋引擎。沒有找到原始文件就保留未定狀態。未來 OpenAI／Claude 可實作 `Provider` 介面，預設不呼叫其他廠商。
 

@@ -2,6 +2,15 @@
 
 驗證日期：2026-11-30（Asia/Taipei）。完整來源 HTTP 觀察見 `source-verification.json`；遵守 robots 的正式 Python 收集器結果見 `live-probes/source-probe.json`。
 
+## 2026-12-02 Gemini 設定增補
+
+- 程式已推送至專案帳號儲存庫；作者與提交者使用專案 GitHub noreply 地址。
+- `GEMINI_API_KEY` 已存入儲存庫 Actions Secret；未將值寫入程式、文件或日誌。AI Studio 的專案顯示 Free tier，未啟用付費。
+- [雲端 Tests 執行紀錄](https://github.com/publicspeechwatch-sys/public-discourse-observatory/actions/runs/46885875781)：89 項回歸測試、網站建置、連結／私有欄位檢查、JavaScript 語法與實際 Gemini 生成測試全部成功。
+- 連線測試只呼叫設定的 `gemini-3.5-flash-lite` 一次，輸出上限 128 tokens；未傳入新聞資料、未重試、未切換模型。
+- 配額頁回傳 Permission denied，尚未確認帳號實際 RPM／TPM／RPD。單次生成成功不代表每日吞吐量、影音理解或正式查核品質已驗證。
+- 網站尚未部署，正式收集／查核雲端流程與 YouTube API 仍待設定驗證。下列為原始交付時的基準紀錄。
+
 ## 已執行
 
 | 項目 | 實際結果 |
