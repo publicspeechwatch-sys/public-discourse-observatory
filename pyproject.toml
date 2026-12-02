@@ -1,0 +1,12 @@
+[project]
+name = "public-discourse-observatory"
+version = "1.0.0"
+description = "透明、證據優先的台灣公共言論觀測站"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+screenshots = ["playwright>=1.49,<2", "Pillow>=11,<13"]
+
+[tool.setuptools.packages.find]
+include = ["observatory*"]

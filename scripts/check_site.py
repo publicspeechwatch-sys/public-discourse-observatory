@@ -1,0 +1,76 @@
+"""Validate deploy output: links, data integrity, no private text/credentials."""
+import json
+import os
+import re
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+try:
+    from observatory.screening import CLAIM_TYPES
+    from observatory.verification import VERIFICATION_TYPES
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from observatory.screening import CLAIM_TYPES
+    from observatory.verification import VERIFICATION_TYPES
+
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+    def handle_starttag(self, tag, attrs):
+        for k, v in attrs:
+            if k in ("href", "src") and v:
+                self.links.append(v)
+
+
+def check(root):
+    root = root.resolve()
+    errors = []
+    pages = list(root.rglob("*.html"))
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        if 'lang="zh-Hant-TW"' not in text or 'name="viewport"' not in text:
+            errors.append(f"missing language/viewport: {page}")
+        parser = Links()
+        parser.feed(text)
+        for link in parser.links:
+            p = urlsplit(link)
+            if p.scheme or p.netloc or not p.path or p.path.startswith("/"):
+                continue
+            target = (page.parent / unquote(p.path)).resolve()
+            if not target.is_relative_to(root):
+                errors.append(f"escaped site root: {page}: {link}")
+            elif not target.exists():
+                errors.append(f"broken link: {page.relative_to(root)}: {link}")
+        if re.search(r"AIza[0-9A-Za-z_-]{30,}", text):
+            errors.append("potential API key in HTML")
+    data = json.loads((root / "data/public.json").read_text(encoding="utf-8"))
+    if any("body" in v or "diff" in v for v in data["versions"]):
+        errors.append("private version body/diff exposed")
+    if any("prompt" in r or "raw_response" in r for r in data["runs"]):
+        errors.append("private runtime input/raw response exposed")
+    for s in data.get("screenings", []):
+        if s["classification"] not in {"requires_check", "non_factual", "needs_context", "reused"} or not s["reason"].strip() or not 0 < len(s["excerpt"]) <= 120:
+            errors.append("invalid public screening record")
+        if "body" in s or "prompt" in s:
+            errors.append("private source text in screening export")
+        if s["claim_type"] not in CLAIM_TYPES:
+            errors.append("invalid public claim type")
+        if not isinstance(s.get("verification_types"), list) or any(t not in VERIFICATION_TYPES for t in s["verification_types"]):
+            errors.append("invalid public verification aspects")
+    for key in ("GEMINI_API_KEY", "YOUTUBE_API_KEY"):
+        secret = os.getenv(key)
+        if secret and len(secret) > 10:
+            for p in root.rglob("*"):
+                if p.is_file() and p.suffix in (".json", ".html", ".js", ".csv") and secret in p.read_text(encoding="utf-8-sig"):
+                    errors.append(f"credential exposed: {p.name}")
+    if errors:
+        raise AssertionError("\n".join(errors))
+    return {"html_pages": len(pages), "articles": len(data["articles"]), "claims": len(data["claims"]), "links": "passed", "private_fields": "not exported"}
+
+
+if __name__ == "__main__":
+    print(json.dumps(check(Path(sys.argv[1] if len(sys.argv) > 1 else "dist")), ensure_ascii=False))

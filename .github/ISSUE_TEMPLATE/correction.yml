@@ -1,0 +1,27 @@
+name: 錯誤回報或重新查核
+description: 附上主張 ID 與可核對的證據，供系統重新排隊。
+title: '[回報] '
+body:
+  - type: input
+    id: claim
+    attributes:
+      label: 主張 ID
+      description: 事件頁面顯示的 24 字元 ID；尚未擷取主張可填事件永久網址。
+    validations:
+      required: true
+  - type: input
+    id: event
+    attributes:
+      label: 事件永久網址
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 錯誤位置與新證據
+      description: 請提供原始來源、發布日期及必要引文；避免貼上敏感個資。
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: 管理員加上 recheck 標籤後自動重查。這是防濫用操作控制，查核發布不需逐篇人工批准。

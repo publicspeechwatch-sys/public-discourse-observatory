@@ -1,0 +1,2 @@
+# Actions state encryption only; the collector/build/test core has no third-party dependencies.
+cryptography>=46.0.0,<49

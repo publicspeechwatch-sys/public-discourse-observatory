@@ -1,0 +1,175 @@
+name: Collect, check and publish
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      recheck_claim_id:
+        description: 'Optional 24-character claim ID to recheck'
+        required: false
+        type: string
+      pause_publication:
+        description: 'Pause new AI results for this run (persistent stop: repository variable PUBLICATION_PAUSED=true)'
+        default: false
+        type: boolean
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  actions: write
+  issues: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: observatory-state-and-pages
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.event_name != 'issues' || github.event.label.name == 'recheck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      PUBLICATION_PAUSED: ${{ vars.PUBLICATION_PAUSED == 'true' || inputs.pause_publication == true }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install state encryption dependency
+        run: python -m pip install -r requirements-state.txt
+      - name: Run regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Require key before saving private operational state
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo 'Configure GEMINI_API_KEY in GitHub Secrets. Refusing to upload plaintext state or publish a nonpersistent history.'
+            exit 1
+          fi
+      - name: Locate most recent encrypted state
+        id: previous
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, per_page: 100
+            });
+            const previous = artifacts.filter(a => a.name === 'observatory-encrypted-state' && !a.expired)
+              .sort((a,b) => b.id-a.id)[0];
+            core.setOutput('id', previous?.id || '');
+            const remembered = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner, repo: context.repo.repo,
+              workflow_id: 'observe.yml', status: 'success', per_page: 1
+            });
+            // An expired history must never silently reset the quota or remove old records.
+            if (!previous && remembered.data.total_count > 0 && process.env.GEMINI_API_KEY) {
+              core.setFailed('Encrypted state missing after earlier successful run. Restore backup before continuing, or explicitly bootstrap a new repository.');
+            }
+      - name: Download encrypted state
+        if: steps.previous.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.previous.outputs.id }}
+          github-token: ${{ github.token }}
+          path: work/restore
+      - name: Restore encrypted state
+        id: restore
+        if: steps.previous.outputs.id != ''
+        run: python scripts/state_crypto.py unseal work/restore/state.enc state
+      - name: Accept validated recheck request
+        id: request
+        uses: actions/github-script@v7
+        env:
+          MANUAL_CLAIM_ID: ${{ inputs.recheck_claim_id }}
+        with:
+          script: |
+            let id = process.env.MANUAL_CLAIM_ID || '';
+            if (context.eventName === 'issues') {
+              const permission = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner: context.repo.owner, repo: context.repo.repo,
+                username: context.actor
+              });
+              if (!['admin','maintain','write'].includes(permission.data.permission)) {
+                core.setFailed('Only repository maintainers may enqueue issue-based rechecks.'); return;
+              }
+              const body = context.payload.issue.body || '';
+              id = body.match(/\b[a-f0-9]{24}\b/)?.[0] || '';
+              if (!id) { core.setFailed('No valid claim ID in issue body.'); return; }
+            }
+            if (id && !/^[a-f0-9]{24}$/.test(id)) {
+              core.setFailed('Invalid claim ID'); return;
+            }
+            core.setOutput('claim_id', id);
+      - uses: actions/configure-pages@v5
+        id: pages
+      - name: Collect, track, check and build
+        id: pipeline
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          RECHECK_CLAIM_ID: ${{ steps.request.outputs.claim_id }}
+        run: python -m observatory run
+      - name: Encrypt complete state (including unfinished work)
+        id: seal
+        if: always() && steps.pipeline.outcome != 'skipped' && env.GEMINI_API_KEY != '' && (steps.previous.outputs.id == '' || steps.restore.outcome == 'success')
+        run: python scripts/state_crypto.py seal state work/state.enc
+      - name: Persist encrypted state
+        id: state_upload
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-encrypted-state
+          path: work/state.enc
+          retention-days: 90
+          if-no-files-found: error
+          compression-level: 0
+      - name: Retain two complete encrypted snapshots
+        if: always() && steps.state_upload.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Each state snapshot contains ALL historical records. Only redundant copies are removed.
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, per_page: 100
+            });
+            const states = artifacts.filter(a => a.name === 'observatory-encrypted-state' && !a.expired)
+              .sort((a,b) => b.id-a.id);
+            for (const old of states.slice(2)) {
+              await github.rest.actions.deleteArtifact({owner: context.repo.owner, repo: context.repo.repo, artifact_id: old.id});
+            }
+      - name: Explain unconfigured state
+        if: env.GEMINI_API_KEY == ''
+        run: echo 'No GEMINI_API_KEY. AI disabled; no plaintext state will be uploaded. Configure the key to persist encrypted history.'
+      - name: Validate generated site
+        if: success()
+        run: python scripts/check_site.py dist
+      - uses: actions/upload-pages-artifact@v3
+        if: success()
+        with:
+          path: dist
+      - name: Publish GitHub Pages
+        if: success()
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Remove redundant website build artifacts
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, per_page: 100
+            });
+            const pages = artifacts.filter(a => a.name === 'github-pages' && !a.expired).sort((a,b) => b.id-a.id);
+            for (const old of pages.slice(1)) {
+              await github.rest.actions.deleteArtifact({owner: context.repo.owner, repo: context.repo.repo, artifact_id: old.id});
+            }

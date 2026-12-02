@@ -1,0 +1,471 @@
+{
+  "tested_at": "2026-11-30T12:44:01.437Z",
+  "home_probes": [
+    {
+      "id": "ltn",
+      "name": "自由時報",
+      "url": "https://news.ltn.com.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "https://service.ltn.com.tw/RSS"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/user/tvforltn"
+      ],
+      "terms_links": [
+        "https://service.ltn.com.tw/copyright",
+        "https://service.ltn.com.tw/privacy-policy"
+      ]
+    },
+    {
+      "id": "pts",
+      "name": "公視新聞",
+      "url": "https://news.pts.org.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "https://news.pts.org.tw/xml/newsfeed.xml"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/channel/UCexpzYDEnfmAvPSfG4xbcjA?view_as=subscriber"
+      ],
+      "terms_links": [
+        "https://news.pts.org.tw/privacy/2025-07-29",
+        "https://news.pts.org.tw/privacy/2025-07-29"
+      ]
+    },
+    {
+      "id": "udn",
+      "name": "聯合新聞網",
+      "url": "https://udn.com/news/index",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "https://udn.com/news/rssfeed"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/channel/UC2M61YK4ntt9iK-23XhDwcw"
+      ],
+      "terms_links": [
+        "https://www.udngroup.com/members/udn_privacy",
+        "https://www.udngroup.com/members/udn_privacy"
+      ]
+    },
+    {
+      "id": "cna",
+      "name": "中央社",
+      "url": "https://www.cna.com.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "/about/rss.aspx"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/@CNA_Taiwan/streams",
+        "https://www.youtube.com/@CNA_Taiwan/featured"
+      ],
+      "terms_links": [
+        "/about/privacy.aspx",
+        "/about/privacy.aspx"
+      ]
+    },
+    {
+      "id": "chinatimes",
+      "name": "中時新聞網",
+      "url": "https://www.chinatimes.com/",
+      "status": 403,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [],
+      "terms_links": []
+    },
+    {
+      "id": "ftv",
+      "name": "民視新聞網",
+      "url": "https://www.ftvnews.com.tw/",
+      "status": 403,
+      "robots_status": 403,
+      "rss_links": [],
+      "youtube_links": [],
+      "terms_links": []
+    },
+    {
+      "id": "setn",
+      "name": "三立新聞網",
+      "url": "https://www.setn.com/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [
+        "https://www.youtube.com/channel/UCIU8ha-NHmLjtUwU7dFiXUA/featured"
+      ],
+      "terms_links": [
+        "/privacy",
+        "/privacy"
+      ]
+    },
+    {
+      "id": "ebc",
+      "name": "東森新聞",
+      "url": "https://news.ebc.net.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [
+        "https://www.youtube.com/user/newsebc"
+      ],
+      "terms_links": [
+        "/privacy",
+        "/privacy"
+      ]
+    },
+    {
+      "id": "ettoday",
+      "name": "ETtoday",
+      "url": "https://www.ettoday.net/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [
+        "https://www.youtube.com/user/ettoday/"
+      ],
+      "terms_links": [
+        "https://member.ettoday.net/clause_privacy.php7",
+        "https://member.ettoday.net/clause_copyright.php7"
+      ]
+    },
+    {
+      "id": "tvbs",
+      "name": "TVBS",
+      "url": "https://news.tvbs.com.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [
+        "https://www.youtube.com/channel/UC5nwNW4KdC0SzrhF9BXEYOQ"
+      ],
+      "terms_links": [
+        "https://account.tvbs.com.tw/policy/privacy",
+        "https://www.tvbs.com.tw/policies/terms",
+        "https://www.tvbs.com.tw/policies/copyright",
+        "https://www.tvbs.com.tw/copyright",
+        "https://account.tvbs.com.tw/policy/privacy",
+        "https://www.tvbs.com.tw/policies/terms",
+        "https://www.tvbs.com.tw/policies/copyright",
+        "https://www.tvbs.com.tw/copyright"
+      ]
+    },
+    {
+      "id": "mnews",
+      "name": "鏡新聞",
+      "url": "https://www.mnews.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [],
+      "terms_links": [
+        "/story/privacy",
+        "https://developers.google.com/youtube/terms/developer-policies#definition-youtube-api-services",
+        "https://www.youtube.com/t/terms",
+        "https://policies.google.com/privacy"
+      ]
+    },
+    {
+      "id": "cti",
+      "name": "中天新聞",
+      "url": "https://ctinews.com/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "https://ctinews.com/rss/google-news.xml"
+      ],
+      "youtube_links": [],
+      "terms_links": [
+        "/terms",
+        "/privacy"
+      ]
+    },
+    {
+      "id": "newtalk",
+      "name": "新頭殼",
+      "url": "https://newtalk.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "/rss/index"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/@NewtalkNews/shorts",
+        "https://www.youtube.com/@NewtalkNews"
+      ],
+      "terms_links": [
+        "/terms",
+        "/privacy"
+      ]
+    },
+    {
+      "id": "nexttv",
+      "name": "壹電視",
+      "url": "https://www.nexttv.com.tw/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [
+        "/nRSS.xml"
+      ],
+      "youtube_links": [
+        "https://www.youtube.com/user/twnexttv"
+      ],
+      "terms_links": [
+        "/PrivacyPolicy/2019-03-12/8843.html"
+      ]
+    },
+    {
+      "id": "storm",
+      "name": "風傳媒",
+      "url": "https://www.storm.mg/",
+      "status": 200,
+      "robots_status": 200,
+      "rss_links": [],
+      "youtube_links": [
+        "https://www.youtube.com/@TheStormMedia"
+      ],
+      "terms_links": [
+        "/privacy",
+        "/terms",
+        "/privacy",
+        "/terms"
+      ]
+    }
+  ],
+  "endpoint_probes": [
+    {
+      "url": "https://feeds.feedburner.com/rsscna/politics",
+      "status": 200,
+      "length": 9223,
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\r\n<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:content=\"http"
+    },
+    {
+      "url": "https://news.pts.org.tw/xml/newsfeed.xml",
+      "status": 200,
+      "length": 16208,
+      "sample": "<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"zh-TW\">\n                        <id>https://news.pts.org.tw/xml/news"
+    },
+    {
+      "url": "https://news.ltn.com.tw/rss/politics.xml",
+      "status": 200,
+      "length": 13198,
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel><title><![CDATA[政治新聞 - 自由時報]]></title><description><!["
+    },
+    {
+      "url": "https://udn.com/rssfeed/news/2/6638?ch=news",
+      "status": 200,
+      "length": 6528,
+      "sample": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><rss version=\"2.0\">\r\n\t<channel>\r\n\t\t<title><![CDATA[聯合新聞網：觸動未來 新識力]]></title>\r\n\t\t<"
+    },
+    {
+      "url": "https://www.ettoday.net/news/news-list.xml",
+      "status": 200,
+      "length": 269710,
+      "sample": "\r\n<!doctype html>\r\n<html lang=\"zh-Hant\" prefix=\"og:http://ogp.me/ns#\" itemscope itemtype=\"https://schema.org/WebSite\">\r\n"
+    },
+    {
+      "url": "https://news.pts.org.tw/robots.txt",
+      "status": 200,
+      "length": 887,
+      "sample": "# Google News Bot - Block tag pages\nUser-agent: Googlebot-News\nDisallow: /tag/\nDisallow: /auth/\nDisallow: /search/\nDisal"
+    },
+    {
+      "url": "https://www.cna.com.tw/about/rss.aspx",
+      "status": 200,
+      "length": 88532,
+      "sample": "<!DOCTYPE html><html lang=\"zh-Hant-TW\"><head><title>\r\n\tRSS服務 | 中央社 CNA\r\n</title><meta name=\"description\" content=\"24小時報導"
+    },
+    {
+      "url": "https://service.ltn.com.tw/RSS",
+      "status": 200,
+      "length": 77104,
+      "sample": "<!DOCTYPE html>\n<html lang=\"zh-TW\">\n<head>\n    <base href=\"https://service.ltn.com.tw/\">\n    <meta name=\"ltn:device\" con"
+    }
+  ],
+  "additional_probes": [
+    {
+      "url": "https://ctinews.com/rss/google-news.xml",
+      "status": 200,
+      "length": 268896,
+      "links": [
+        "https://ctinews.com/rss/google-news.xml"
+      ]
+    },
+    {
+      "url": "https://ctinews.com/terms",
+      "status": 200,
+      "length": 46662,
+      "links": [
+        "https://ctinews.com/rss/google-news.xml",
+        "https://ctinews.com/terms",
+        "/_nuxt/terms.DdWXXLS2.svg",
+        "/terms"
+      ]
+    },
+    {
+      "url": "https://udn.com/news/rssfeed",
+      "status": 200,
+      "length": 138049,
+      "links": []
+    },
+    {
+      "url": "https://newtalk.tw/rss/index",
+      "status": 200,
+      "length": 100457,
+      "links": [
+        "https://www.youtube.com/@NewtalkNews",
+        "https://newtalk.tw/rss/all/",
+        "https://newtalk.tw/rss/category/2",
+        "https://newtalk.tw/rss/category/1",
+        "https://newtalk.tw/rss/category/3",
+        "https://newtalk.tw/rss/category/14",
+        "https://newtalk.tw/rss/category/7",
+        "https://newtalk.tw/rss/category/5",
+        "https://newtalk.tw/rss/category/18",
+        "https://newtalk.tw/rss/category/106",
+        "https://newtalk.tw/rss/category/102",
+        "https://newtalk.tw/rss/category/8",
+        "https://newtalk.tw/rss/category/15",
+        "https://newtalk.tw/rss/category/9",
+        "https://newtalk.tw/rss/category/19",
+        "https://newtalk.tw/rss/category/13",
+        "https://newtalk.tw/rss/opinion_news",
+        "https://newtalk.tw/rss/citizen",
+        "https://www.youtube.com/@NewtalkNews",
+        "/rss/index/"
+      ]
+    },
+    {
+      "url": "https://www.president.gov.tw/",
+      "status": 200,
+      "length": 49116,
+      "links": [
+        "https://www.youtube.com/user/presidentialoffice"
+      ]
+    },
+    {
+      "url": "https://www.ey.gov.tw/",
+      "status": 200,
+      "length": 627,
+      "links": []
+    },
+    {
+      "url": "https://www.nexttv.com.tw/nRSS.xml",
+      "status": 200,
+      "length": 247343,
+      "links": [
+        "https://www.nexttv.com.tw/nRSS.xml"
+      ]
+    },
+    {
+      "url": "https://newtalk.tw/terms",
+      "status": 200,
+      "length": 74298,
+      "links": [
+        "https://www.youtube.com/@NewtalkNews",
+        "https://www.youtube.com/@NewtalkNews",
+        "/rss/index/",
+        "/terms",
+        "https://www.youtube.com/@NewtalkNews"
+      ]
+    },
+    {
+      "url": "https://www.tpp.org.tw/",
+      "status": 403,
+      "length": 5458,
+      "links": []
+    },
+    {
+      "url": "https://www.ly.gov.tw/",
+      "status": 200,
+      "length": 102355,
+      "links": [
+        "https://www.youtube.com/channel/UCx-xxxQjzd-NfHqrgIPWTMQ"
+      ]
+    },
+    {
+      "url": "https://www.dpp.org.tw/",
+      "status": 200,
+      "length": 80043,
+      "links": [
+        "https://www.youtube.com/user/dppsng",
+        "https://www.youtube.com/user/dppsng"
+      ]
+    },
+    {
+      "url": "https://www.kmt.org.tw/",
+      "status": 200,
+      "length": 505417,
+      "links": []
+    },
+    {
+      "id": "pts",
+      "channel_id": "UCexpzYDEnfmAvPSfG4xbcjA",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCexpzYDEnfmAvPSfG4xbcjA",
+      "status": 200,
+      "length": 23091,
+      "title": "公視新聞網",
+      "entries": 15
+    },
+    {
+      "id": "tvbs",
+      "channel_id": "UC5nwNW4KdC0SzrhF9BXEYOQ",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5nwNW4KdC0SzrhF9BXEYOQ",
+      "status": 200,
+      "length": 28041,
+      "title": "TVBS NEWS",
+      "entries": 15
+    },
+    {
+      "id": "udn",
+      "channel_id": "UC2M61YK4ntt9iK-23XhDwcw",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC2M61YK4ntt9iK-23XhDwcw",
+      "status": 200,
+      "length": 20267,
+      "title": "udn video",
+      "entries": 15
+    },
+    {
+      "id": "setn",
+      "channel_id": "UCIU8ha-NHmLjtUwU7dFiXUA",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCIU8ha-NHmLjtUwU7dFiXUA",
+      "status": 200,
+      "length": 25087,
+      "title": "三立新聞網SETN",
+      "entries": 15
+    },
+    {
+      "id": "president",
+      "channel_id": "UCBBaj1tbLxFhHD0bFAa7WPg",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBBaj1tbLxFhHD0bFAa7WPg",
+      "status": 200,
+      "length": 18631,
+      "title": "presidentialoffice",
+      "entries": 15
+    },
+    {
+      "id": "parliament",
+      "channel_id": "UCBVkoTHzszNtJsG7fWaHbsg",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBVkoTHzszNtJsG7fWaHbsg",
+      "status": 200,
+      "length": 17727,
+      "title": "國會頻道",
+      "entries": 15
+    },
+    {
+      "id": "ly",
+      "channel_id": "UCx-xxxQjzd-NfHqrgIPWTMQ",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCx-xxxQjzd-NfHqrgIPWTMQ",
+      "status": 200,
+      "length": 29404,
+      "title": "立法院",
+      "entries": 15
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "site": {
+    "name": "公共言論觀測站",
+    "url": "",
+    "repository": "",
+    "timezone": "Asia/Taipei"
+  },
+  "publication": {
+    "enabled": true
+  },
+  "collection": {
+    "max_items_per_source": 8,
+    "max_articles_per_run": 24,
+    "timeout_seconds": 18,
+    "max_response_bytes": 3000000,
+    "user_agent": "PublicDiscourseObservatory/1.0 (noncommercial research; respects robots.txt)",
+    "news_interval_minutes": 30,
+    "youtube_interval_minutes": 60,
+    "recheck_max_per_run": 12,
+    "article_text_limit": 24000,
+    "public_excerpt_chars": 120,
+    "max_state_mb": 100,
+    "max_public_mb": 100,
+    "screenshots_enabled": false,
+    "screenshot_max_per_run": 2
+  },
+  "tracking": {
+    "schedule": [
+      [
+        1,
+        1
+      ],
+      [
+        3,
+        3
+      ],
+      [
+        7,
+        12
+      ],
+      [
+        30,
+        24
+      ],
+      [
+        90,
+        168
+      ],
+      [
+        36500,
+        720
+      ]
+    ]
+  },
+  "ai": {
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "free_model_allowlist": [
+      "gemini-3.5-flash-lite"
+    ],
+    "daily_request_limit": 20,
+    "daily_token_limit": 150000,
+    "max_calls_per_run": 3,
+    "requests_per_minute": 4,
+    "max_output_tokens": 4096,
+    "max_claims_per_article": 2,
+    "max_claims_per_run": 1,
+    "max_documents_per_run": 1,
+    "max_evidence_urls": 6,
+    "retry_attempts": 2,
+    "daily_429_cooldown_hours": 24,
+    "google_search_grounding": false,
+    "youtube_video_enabled": true,
+    "max_video_minutes": 3,
+    "documentation_checked_on": "2026-11-30"
+  },
+  "evidence": {
+    "primary_domains": [
+      "gov.tw",
+      "ly.gov.tw",
+      "stat.gov.tw",
+      "dgbas.gov.tw",
+      "cec.gov.tw",
+      "mof.gov.tw",
+      "moj.gov.tw"
+    ],
+    "catalog_urls": [
+      "https://www.president.gov.tw/Page/35",
+      "https://www.ey.gov.tw/Page/9277F759E41CCD91"
+    ],
+    "max_chars_per_document": 10000,
+    "refresh_hours": 24,
+    "refresh_max_per_run": 6
+  },
+  "sources_file": "sources.json",
+  "screening": {
+    "max_items_per_article": 8,
+    "reuse_max_age_hours": 24
+  }
+}
