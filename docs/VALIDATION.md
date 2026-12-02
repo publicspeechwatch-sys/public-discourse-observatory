@@ -2,14 +2,23 @@
 
 驗證日期：2026-11-30（Asia/Taipei）。完整來源 HTTP 觀察見 `source-verification.json`；遵守 robots 的正式 Python 收集器結果見 `live-probes/source-probe.json`。
 
-## 2026-12-02 Gemini 設定增補
+## 2026-12-03 正式發布增補
+
+- [正式網站](https://publicspeechwatch-sys.github.io/public-discourse-observatory/) 已公開，Pages Source 為 GitHub Actions。
+- [首次發布工作](https://github.com/publicspeechwatch-sys/public-discourse-observatory/actions/runs/46934228756) 全部成功：89 項回歸測試、正式收集與建置、AES-GCM 狀態保存、站內連結／私有欄位檢查及 Pages 部署。
+- 首次發布收錄 24 篇報導、2 筆初篩、2 筆待查核主張、3 筆代理執行紀錄，沒有完成的查核結論。與本機先前 27 篇資料分開；沒有公開本機私有資料庫。
+- 透過公開 HTTPS 檢查首頁、初篩頁、public.json、初篩 JSON／CSV、sitemap、robots 及頁面連結，皆回傳 HTTP 200。公開資料未含版本全文／完整 diff、原始 runtime prompt 或 API Key。
+- 桌面瀏覽器實際確認首頁版面與初篩頁，可見分類、理由與原文節錄；尚未完成手機實機 QA。
+- YouTube 金鑰尚未設定，影音收集未驗證；排程可能延遲，完整查核需依每日額度分批續跑。
+
+## 2026-12-02 Gemini 設定紀錄
 
 - 程式已推送至專案帳號儲存庫；作者與提交者使用專案 GitHub noreply 地址。
 - `GEMINI_API_KEY` 已存入儲存庫 Actions Secret；未將值寫入程式、文件或日誌。AI Studio 的專案顯示 Free tier，未啟用付費。
 - [雲端 Tests 執行紀錄](https://github.com/publicspeechwatch-sys/public-discourse-observatory/actions/runs/46885875781)：89 項回歸測試、網站建置、連結／私有欄位檢查、JavaScript 語法與實際 Gemini 生成測試全部成功。
 - 連線測試只呼叫設定的 `gemini-3.5-flash-lite` 一次，輸出上限 128 tokens；未傳入新聞資料、未重試、未切換模型。
 - 配額頁回傳 Permission denied，尚未確認帳號實際 RPM／TPM／RPD。單次生成成功不代表每日吞吐量、影音理解或正式查核品質已驗證。
-- 網站尚未部署，正式收集／查核雲端流程與 YouTube API 仍待設定驗證。下列為原始交付時的基準紀錄。
+- 截至 2026-12-02，網站尚未部署，正式雲端流程與 YouTube API 仍待設定驗證。下列為原始交付時的基準紀錄。
 
 ## 已執行
 
