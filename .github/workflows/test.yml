@@ -17,3 +17,8 @@ jobs:
       - run: python -m observatory build
       - run: python scripts/check_site.py dist
       - run: node --check web/app.js
+      - name: Verify configured Gemini API (manual run only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/check_gemini.py
