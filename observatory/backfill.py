@@ -1,4 +1,7 @@
 """Version-bound historical person attribution and conservative article triage."""
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from .core import ROOT, digest, jdump, meta, normalize, now, rows, setmeta
 from .people import prepare_mentions
 from .screening import public_screenings
@@ -39,6 +42,10 @@ def public_triage(db):
 
 
 def clean_batch(result):
+    if isinstance(result, list):
+        result = {"articles": result}
+    elif isinstance(result, dict) and "articles" not in result and isinstance(result.get("results"), list):
+        result = {"articles": result["results"]}
     if not isinstance(result, dict) or not isinstance(result.get("articles"), list) or not 0 < len(result["articles"]) <= 10:
         raise ValueError("歷史補處理必須提供1至10篇文章結果")
     cleaned = []
@@ -50,8 +57,8 @@ def clean_batch(result):
         if not isinstance(item.get("reason"), str) or not 0 < len(item["reason"].strip()) <= 400 or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 120:
             raise ValueError("歷史分流理由或節錄錯誤")
         people = item.get("people")
-        if not isinstance(people, list) or len(people) > 4 or any(not isinstance(p, dict) for p in people):
-            raise ValueError("歷史人物歸屬須為至多4人的陣列")
+        if not isinstance(people, list) or len(people) > 20 or any(not isinstance(p, dict) for p in people):
+            raise ValueError("歷史人物歸屬須為至多20人的陣列")
         for p in people:
             if not isinstance(p.get("name"), str) or not isinstance(p.get("quote"), str) or not 0 < len(p["quote"]) <= 120 or p.get("scope") not in ("headline", "reporter"):
                 raise ValueError("歷史人物歸屬缺少姓名或節錄")
@@ -113,11 +120,74 @@ def prepare_batch(db, batch, result, cfg):
     return prepared
 
 
+def apply_prepared(db, prepared, payload, cfg):
+    from .ai import extract_claims
+    for source, item, mentions in prepared:
+        article, version = source["article"], source["version"]
+        decision = item["classification"]
+        if decision in {"routine_report", "non_factual"}:
+            candidate = {"classification": decision, "claim_type": "routine_information" if decision == "routine_report" else "opinion",
+                         "target": "", "speaker": "未確認", "verification_types": [], "reason": item["reason"],
+                         "quote": item["quote"], "text": item["quote"], "scope": item["scope"], "context_key": "不適用"}
+            class PreparedProvider:
+                def generate(self, *args, **kwargs):
+                    return {"screenings": [candidate], "people": item["people"]}
+            extract_claims(db, PreparedProvider(), article, version, cfg)
+        with db:
+            db.executemany("INSERT OR IGNORE INTO person_mentions VALUES(?,?,?,?,?,?,?)", mentions)
+            db.execute("INSERT OR IGNORE INTO article_triage(article_id,version_hash,classification,model_classification,reason,excerpt,scope,model,input_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (article["id"], version["hash"], decision, item["model_classification"], item["reason"], item["quote"], item["scope"], cfg["ai"]["model"], digest(jdump([payload, item])), now()))
+            db.execute("UPDATE historical_backfill SET state='done',version_hash=?,updated_at=? WHERE article_id=?", (version["hash"], now(), article["id"]))
+
+
+def recover_received(db, cfg):
+    """Revalidate already received JSON locally, without another API request."""
+    for attempt in rows(db, "SELECT * FROM api_attempts WHERE agent='backfill' AND state='ValueError' AND response!='' ORDER BY id"):
+        try:
+            response = json.loads(attempt["response"])
+            candidate = response.get("candidates", [{}])[0]
+            if candidate.get("finishReason") != "STOP":
+                continue
+            result = clean_batch(json.loads("".join(p.get("text", "") for p in candidate.get("content", {}).get("parts", []) if not p.get("thought"))))
+            payload = json.loads(attempt["prompt"])
+            batch = []
+            for item in payload["articles"]:
+                article = db.execute("SELECT * FROM articles WHERE id=? AND current_hash=? AND availability='available'", (item["id"], item["version_hash"])).fetchone()
+                if not article or not db.execute("SELECT 1 FROM historical_backfill WHERE article_id=?", (item["id"],)).fetchone():
+                    raise ValueError("Recovered source is no longer current")
+                version = dict(db.execute("SELECT * FROM versions WHERE article_id=? AND hash=?", (item["id"], item["version_hash"])).fetchone())
+                if item["title"] != article["title"][:400] or item["body"] != version["body"][:cfg["backfill"]["max_body_chars"]]:
+                    raise ValueError("Recovered input differs from stored source")
+                item["complete_text"] = article["kind"] == "news" and article["content_kind"] == "full_article" and bool(item["body"]) and item["body"] == version["body"] and item["title"] == article["title"]
+                batch.append({"article": dict(article), "version": version, "input": item})
+            prepared = prepare_batch(db, batch, result, cfg)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            continue
+        apply_prepared(db, prepared, payload, cfg)
+        # Success settles this attempt exactly once, as normal accepted Gemini output does.
+        system = (ROOT / "prompts/common.md").read_text(encoding="utf-8") + "\n" + (ROOT / "CHARTER.md").read_text(encoding="utf-8") + "\n" + attempt["template"]
+        reserve = attempt["reserved_tokens"] or len((system + attempt["prompt"]).encode("utf-8")) + cfg["ai"]["max_output_tokens"]
+        reported = response.get("usageMetadata", {}).get("totalTokenCount")
+        tokens = reported if type(reported) is int and reported > 0 else reserve
+        day = datetime.fromisoformat(attempt["started_at"]).astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        with db:
+            inserted = db.execute("INSERT OR IGNORE INTO agent_runs(task_key,claim_id,agent,round,model,model_version,template,input_hash,prompt,output,raw_response,tokens,started_at,finished_at) VALUES(?,NULL,'backfill',0,?,?,?,?,?,?,?,?,?,?)",
+                                 (attempt["task_key"], attempt["model"], response.get("modelVersion", attempt["model"]), attempt["template"], attempt["input_hash"], attempt["prompt"], jdump(result), attempt["response"], tokens, attempt["started_at"], attempt["finished_at"] or now())).rowcount
+            if inserted:
+                db.execute("UPDATE usage SET tokens=tokens+?,reserved_tokens=max(0,reserved_tokens-?) WHERE day=?", (tokens, reserve, day))
+            db.execute("UPDATE api_attempts SET state='recovered' WHERE id=?", (attempt["id"],))
+
+
 def process_backfill(db, provider, cfg):
     # Lazy import keeps the provider and its existing quota/cache machinery shared.
-    from .ai import Deferred, extract_claims
+    from .ai import Deferred
+    recover_received(db, cfg)
     template = (ROOT / "prompts/backfill.md").read_text(encoding="utf-8")
-    recent = rows(db, "SELECT state FROM api_attempts WHERE agent='backfill' AND template=? ORDER BY id DESC LIMIT 3", (template,))
+    template_hash = digest(template)
+    if meta(db, "backfill_template_hash") != template_hash:
+        setmeta(db, "backfill_batch_size", str(cfg["backfill"]["max_articles_per_batch"]))
+        setmeta(db, "backfill_template_hash", template_hash)
+    recent = rows(db, "SELECT state FROM api_attempts WHERE agent='backfill' AND template=? AND state IN ('accepted','recovered','ValueError','not_accepted') ORDER BY id DESC LIMIT 3", (template,))
     if len(recent) == 3 and all(r["state"] in {"ValueError", "not_accepted"} for r in recent):
         raise Deferred("歷史補處理連續輸出未通過驗證，已停止重複請求，等待修正；原新聞保留待處理")
     for _ in range(cfg["backfill"]["max_batches_per_run"]):
@@ -142,19 +212,4 @@ def process_backfill(db, provider, cfg):
             if len(batch) > 1:
                 setmeta(db, "backfill_batch_size", str(max(1, len(batch) // 2)))
             raise Deferred(str(exc)) from exc
-        for source, item, mentions in prepared:
-            article, version = source["article"], source["version"]
-            decision = item["classification"]
-            if decision in {"routine_report", "non_factual"}:
-                candidate = {"classification": decision, "claim_type": "routine_information" if decision == "routine_report" else "opinion",
-                             "target": "", "speaker": "未確認", "verification_types": [], "reason": item["reason"],
-                             "quote": item["quote"], "text": item["quote"], "scope": item["scope"], "context_key": "不適用"}
-                class PreparedProvider:
-                    def generate(self, *args, **kwargs):
-                        return {"screenings": [candidate], "people": item["people"]}
-                extract_claims(db, PreparedProvider(), article, version, cfg)
-            with db:
-                db.executemany("INSERT OR IGNORE INTO person_mentions VALUES(?,?,?,?,?,?,?)", mentions)
-                db.execute("INSERT OR IGNORE INTO article_triage(article_id,version_hash,classification,model_classification,reason,excerpt,scope,model,input_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                           (article["id"], version["hash"], decision, item["model_classification"], item["reason"], item["quote"], item["scope"], cfg["ai"]["model"], digest(jdump([payload, item])), now()))
-                db.execute("UPDATE historical_backfill SET state='done',version_hash=?,updated_at=? WHERE article_id=?", (version["hash"], now(), article["id"]))
+        apply_prepared(db, prepared, payload, cfg)

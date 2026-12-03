@@ -34,15 +34,15 @@ def prompt_file(name):
 
 def validated_output(result, agent):
     """Narrow the untrusted JSON shape before storing a usable result."""
+    if agent == "backfill":
+        from .backfill import clean_batch
+        return clean_batch(result)
     if not isinstance(result, dict):
         raise ValueError("模型輸出必須是物件")
     def text(value, limit=1400):
         return value[:limit] if isinstance(value, str) else ""
     def strings(value):
         return [text(v, 400) for v in value[:12] if isinstance(v, str)] if isinstance(value, list) else []
-    if agent == "backfill":
-        from .backfill import clean_batch
-        return clean_batch(result)
     if agent == "extract":
         if not isinstance(result.get("screenings"), list) or not result["screenings"]:
             raise ValueError("必須提供初篩分類、理由及節錄，不接受空白初篩")
@@ -131,7 +131,7 @@ class Gemini:
                     time.sleep(min(wait, 60))
             # Commit before network I/O; crashes cannot reset the quota counter.
             self.db.execute("UPDATE usage SET requests=requests+1,reserved_tokens=reserved_tokens+? WHERE day=?", (reserve, day))
-            attempt_id = self.db.execute("INSERT INTO api_attempts(task_key,agent,round,model,template,input_hash,prompt,state,started_at) VALUES(?,?,?,?,?,?,?,'started',?)", (key, agent, round_no, ai["model"], template, digest(prompt), prompt, now())).lastrowid
+            attempt_id = self.db.execute("INSERT INTO api_attempts(task_key,agent,round,model,template,input_hash,prompt,state,started_at,reserved_tokens) VALUES(?,?,?,?,?,?,?,'started',?,?)", (key, agent, round_no, ai["model"], template, digest(prompt), prompt, now(), reserve)).lastrowid
             self.db.commit()
             self.calls += 1
             setmeta(self.db, "last_api_attempt", now())

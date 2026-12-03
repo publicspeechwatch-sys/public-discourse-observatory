@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from test_observatory import Base, FixtureProvider
 from observatory.ai import Deferred, extract_claims, run_ai, validated_output
-from observatory.backfill import clean_batch, next_batch, prepare_batch, process_backfill, progress, public_triage, request_backfill
+from observatory.backfill import clean_batch, next_batch, prepare_batch, process_backfill, progress, public_triage, recover_received, request_backfill
 from observatory.collect import store_article
 from observatory.core import rows
 from observatory.screening import pending_claims, public_screenings
@@ -250,3 +250,37 @@ class BackfillTests(Base):
         self.assertNotIn("PRIVATE_MODEL_TEXT", diagnostic)
         self.assertNotIn("PRIVATE_PROMPT", diagnostic)
         self.assertIn('"shape": "invalid"', diagnostic)
+
+    def test_valid_received_response_is_recovered_without_request_and_settled_once(self):
+        import json
+        from observatory.core import ROOT, jdump, now, quota_day
+        self.articles(2)
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        payload = {"articles": [b["input"] for b in batch]}
+        result = BatchProvider().generate("", "backfill", 0, "", payload)
+        raw = json.dumps({"modelVersion": "TEST", "usageMetadata": {"totalTokenCount": 100}, "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps(result)}]}}]})
+        self.db.execute("INSERT INTO usage(day,requests,reserved_tokens) VALUES(?,1,5000)", (quota_day(),))
+        self.db.execute("INSERT INTO api_attempts(task_key,agent,round,model,template,input_hash,prompt,response,state,started_at,reserved_tokens) VALUES('recover','backfill',0,'TEST',?,'hash',?,?,'ValueError',?,5000)", ((ROOT / "prompts/backfill.md").read_text(encoding="utf-8"), jdump(payload), raw, now()))
+        self.db.commit()
+        recover_received(self.db, self.cfg)
+        self.assertEqual(progress(self.db)["completed"], 2)
+        self.assertEqual(self.db.execute("SELECT state FROM api_attempts").fetchone()[0], "recovered")
+        usage = dict(self.db.execute("SELECT * FROM usage").fetchone())
+        self.assertEqual((usage["requests"], usage["tokens"], usage["reserved_tokens"]), (1, 100, 0))
+        recover_received(self.db, self.cfg)
+        self.assertEqual(dict(self.db.execute("SELECT * FROM usage").fetchone()), usage)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM agent_runs").fetchone()[0], 1)
+
+    def test_wrapper_variants_and_extra_valid_people_preserve_evidence_validation(self):
+        self.articles(1)
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        result = BatchProvider().generate("", "backfill", 0, "", {"articles": [b["input"] for b in batch]})
+        result["articles"][0]["people"] *= 5
+        for wrapper in (result, result["articles"], {"results": result["articles"]}):
+            prepared = prepare_batch(self.db, batch, validated_output(wrapper, "backfill"), self.cfg)
+            self.assertEqual(len(prepared), 1)
+        result["articles"][0]["people"][0]["quote"] = "來源不存在的姓名"
+        with self.assertRaises(ValueError):
+            prepare_batch(self.db, batch, result, self.cfg)

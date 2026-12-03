@@ -119,7 +119,8 @@ CREATE TABLE IF NOT EXISTS polarization(
 CREATE TABLE IF NOT EXISTS api_attempts(
  id INTEGER PRIMARY KEY,task_key TEXT NOT NULL,agent TEXT NOT NULL,round INTEGER NOT NULL,
  model TEXT NOT NULL,template TEXT NOT NULL,input_hash TEXT NOT NULL,prompt TEXT NOT NULL,
- response TEXT NOT NULL DEFAULT '',state TEXT NOT NULL,started_at TEXT NOT NULL,finished_at TEXT);
+ response TEXT NOT NULL DEFAULT '',state TEXT NOT NULL,started_at TEXT NOT NULL,finished_at TEXT,
+ reserved_tokens INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS corrections(
  id INTEGER PRIMARY KEY,claim_id TEXT NOT NULL,old_status TEXT NOT NULL,new_status TEXT NOT NULL,
  reason TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -146,6 +147,8 @@ def connect(path=None):
         db.execute("ALTER TABLE screenings ADD COLUMN verification_types TEXT NOT NULL DEFAULT '[]'")
     if "speaker" not in screening_columns:
         db.execute("ALTER TABLE screenings ADD COLUMN speaker TEXT NOT NULL DEFAULT ''")
+    if "reserved_tokens" not in {r[1] for r in db.execute("PRAGMA table_info(api_attempts)")}:
+        db.execute("ALTER TABLE api_attempts ADD COLUMN reserved_tokens INTEGER NOT NULL DEFAULT 0")
     db.commit()
     if meta(db, "screening_schema") != "3":
         db.execute("UPDATE articles SET extraction_state='pending' WHERE extraction_state='done' AND NOT EXISTS(SELECT 1 FROM screening_batches b WHERE b.article_id=articles.id AND b.version_hash=articles.current_hash AND b.classifier_version IN ('screening-v3','screening-v4'))")
