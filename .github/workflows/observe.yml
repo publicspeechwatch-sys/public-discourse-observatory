@@ -56,7 +56,7 @@ jobs:
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
       - name: Test person classification filters
-        run: node --test tests/test_people_ui.cjs
+        run: node --test tests/test_people_ui.cjs tests/test_deploy_pages.cjs
       - name: Require key before saving private operational state
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
@@ -177,12 +177,19 @@ jobs:
         run: python scripts/check_site.py dist
       - uses: actions/upload-pages-artifact@v3
         if: success()
+        id: pages_artifact
         with:
           path: dist
       - name: Publish GitHub Pages
         if: success()
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/github-script@v7
+        env:
+          WEBSITE_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+        with:
+          script: |
+            const deploy = require('./scripts/deploy_pages.cjs');
+            await deploy({github,core,context,artifactId:process.env.WEBSITE_ARTIFACT_ID});
       - name: Remove redundant website build artifacts
         if: success()
         uses: actions/github-script@v7

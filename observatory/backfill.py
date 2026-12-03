@@ -3,7 +3,7 @@ import json
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from .core import ROOT, digest, jdump, meta, normalize, now, rows, setmeta
+from .core import ROOT, digest, jdump, meta, normalize, now, quota_day, rows, setmeta
 from .people import person_name, prepare_mentions
 from .screening import public_screenings
 
@@ -72,6 +72,10 @@ def next_batch(db, cfg):
     settings = cfg["backfill"]
     batch, chars = [], 0
     max_articles = min(settings["max_articles_per_batch"], int(meta(db, "backfill_batch_size", "10")))
+    usage = db.execute("SELECT tokens,reserved_tokens FROM usage WHERE day=?", (quota_day(),)).fetchone()
+    available = cfg["ai"]["daily_token_limit"] - (usage["tokens"] + usage["reserved_tokens"] if usage else 0)
+    system = (ROOT / "prompts/common.md").read_text(encoding="utf-8") + "\n" + (ROOT / "CHARTER.md").read_text(encoding="utf-8") + "\n" + (ROOT / "prompts/backfill.md").read_text(encoding="utf-8")
+    overhead = len(system.encode("utf-8")) + cfg["ai"]["max_output_tokens"]
     for article in rows(db, """SELECT a.*,q.attempts FROM historical_backfill q JOIN articles a ON a.id=q.article_id
             WHERE q.state='pending' ORDER BY a.first_seen,a.id"""):
         if article["availability"] != "available":
@@ -86,9 +90,15 @@ def next_batch(db, cfg):
         if batch and (chars + size > settings["max_batch_chars"] or len(batch) >= max_articles):
             break
         complete = article["kind"] == "news" and article["content_kind"] == "full_article" and bool(body) and len(body) == len(version["body"]) and title == article["title"]
-        batch.append({"article": article, "version": dict(version), "input": {
+        entry = {"article": article, "version": dict(version), "input": {
             "id": article["id"], "version_hash": article["current_hash"], "title": title, "body": body,
-            "complete_text": complete, "date": article["published_at"], "retry": article["attempts"]}})
+            "complete_text": complete, "date": article["published_at"], "retry": article["attempts"]}}
+        reserve = overhead + len(jdump({"articles": [b["input"] for b in batch] + [entry["input"]]}).encode("utf-8"))
+        if reserve > available:
+            # A smaller complete article may fit; do not truncate sources merely
+            # to increase archival counts, and never relax the daily guard.
+            continue
+        batch.append(entry)
         chars += size
     db.commit()
     return batch
@@ -234,6 +244,8 @@ def process_backfill(db, provider, cfg):
     for _ in range(cfg["backfill"]["max_batches_per_run"]):
         batch = next_batch(db, cfg)
         if not batch:
+            if progress(db)["remaining"]:
+                raise Deferred("本地每日 Token 可用額度不足以處理剩餘來源；佇列保留，下個額度日續跑")
             return
         payload = {"articles": [b["input"] for b in batch]}
         task = "historical-backfill-v1:" + digest(jdump(payload))

@@ -298,3 +298,29 @@ class BackfillTests(Base):
         self.assertEqual([p["name"] for p in prepared[0][1]["people"]], ["陳明"])
         self.assertEqual(prepared[0][1]["classification"], "routine_report")
         self.assertEqual(len(prepared[0][2]), 1)
+
+    def test_batch_uses_remaining_budget_for_smaller_complete_sources_without_raising_cap(self):
+        from observatory.core import ROOT, jdump, quota_day
+        ids = self.articles(3)
+        self.db.execute("UPDATE versions SET body=? WHERE article_id=?", ("陳明" + "活動內容" * 1400, ids[0])); self.db.commit()
+        request_backfill(self.db)
+        all_batch = next_batch(self.db, self.cfg)
+        small = next(b for b in all_batch if b["article"]["id"] != ids[0])
+        system = (ROOT / "prompts/common.md").read_text(encoding="utf-8") + "\n" + (ROOT / "CHARTER.md").read_text(encoding="utf-8") + "\n" + (ROOT / "prompts/backfill.md").read_text(encoding="utf-8")
+        reserve = len((system + jdump({"articles": [small["input"]]})).encode("utf-8")) + self.cfg["ai"]["max_output_tokens"]
+        self.db.execute("INSERT INTO usage(day,tokens) VALUES(?,?)", (quota_day(), self.cfg["ai"]["daily_token_limit"] - reserve - 1000)); self.db.commit()
+        batch = next_batch(self.db, self.cfg)
+        self.assertTrue(batch)
+        self.assertNotIn(ids[0], [b["article"]["id"] for b in batch])
+        self.assertTrue(all(b["input"]["complete_text"] for b in batch))
+
+    def test_exhausted_budget_preserves_pending_and_does_not_call_provider(self):
+        from observatory.core import quota_day
+        self.articles(1)
+        request_backfill(self.db)
+        self.db.execute("INSERT INTO usage(day,tokens) VALUES(?,?)", (quota_day(), self.cfg["ai"]["daily_token_limit"])); self.db.commit()
+        provider = BatchProvider()
+        with self.assertRaises(Deferred):
+            process_backfill(self.db, provider, self.cfg)
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(progress(self.db)["remaining"], 1)
