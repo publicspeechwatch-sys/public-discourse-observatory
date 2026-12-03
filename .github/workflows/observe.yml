@@ -15,6 +15,10 @@ on:
         description: 'Pause new AI results for this run (persistent stop: repository variable PUBLICATION_PAUSED=true)'
         default: false
         type: boolean
+      backfill_only:
+        description: 'Resume historical person attribution and triage without collecting new articles'
+        default: false
+        type: boolean
   issues:
     types: [labeled]
 
@@ -127,7 +131,13 @@ jobs:
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
           RECHECK_CLAIM_ID: ${{ steps.request.outputs.claim_id }}
-        run: python -m observatory run
+          BACKFILL_ONLY: ${{ inputs.backfill_only == true }}
+        run: |
+          if [ "$BACKFILL_ONLY" = 'true' ]; then
+            python -m observatory backfill
+          else
+            python -m observatory run
+          fi
       - name: Encrypt complete state (including unfinished work)
         id: seal
         if: always() && steps.pipeline.outcome != 'skipped' && env.GEMINI_API_KEY != '' && (steps.previous.outputs.id == '' || steps.restore.outcome == 'success')

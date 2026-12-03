@@ -64,6 +64,12 @@ def check(root):
     article_ids = {a["id"] for a in data["articles"]}
     article_hashes = {a["id"]: a["current_hash"] for a in data["articles"]}
     claim_ids = {c["id"] for c in data["claims"]}
+    for triage in data.get("article_triage", []):
+        if triage["version_hash"] != article_hashes.get(triage["article_id"]) or triage["classification"] not in {"routine_report", "non_factual", "requires_check", "needs_context"} or not triage["reason"].strip() or not 0 < len(triage["excerpt"]) <= 120:
+            errors.append("invalid current article triage")
+    backfill = data["status"].get("backfill")
+    if backfill and backfill["total"] != sum(backfill[k] for k in ("completed", "remaining", "needs_review", "unavailable")):
+        errors.append("invalid historical backfill progress")
     for mention in data.get("person_mentions", []):
         if mention["version_hash"] != article_hashes.get(mention["article_id"]) or not 0 < len(mention["excerpt"]) <= 120 or mention["name"] not in mention["excerpt"] or mention["scope"] not in {"headline", "reporter"} or mention["method"] not in {"extract", "known_name"}:
             errors.append("invalid current person attribution")

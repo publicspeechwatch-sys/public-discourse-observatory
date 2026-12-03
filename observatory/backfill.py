@@ -1,0 +1,156 @@
+"""Version-bound historical person attribution and conservative article triage."""
+from .core import ROOT, digest, jdump, meta, normalize, now, rows, setmeta
+from .people import prepare_mentions
+from .screening import public_screenings
+
+CLASSES = {"routine_report", "non_factual", "requires_check", "needs_context"}
+LABELS = {"routine_report": "一般報導，僅歸檔", "non_factual": "非事實主張，僅歸檔",
+          "requires_check": "需查核，保留主張擷取", "needs_context": "需補充脈絡"}
+
+
+def request_backfill(db):
+    """Take one fixed snapshot before collection; never grow/reset it on retries."""
+    if meta(db, "historical_backfill_started"):
+        return
+    ready = {s["article_id"] for s in public_screenings(db) if s["is_current"] and s["classifier_version"] == "screening-v4"}
+    with db:
+        for article in rows(db, "SELECT * FROM articles ORDER BY first_seen,id"):
+            state = "unavailable" if article["availability"] != "available" else "done" if article["id"] in ready else "pending"
+            db.execute("INSERT OR IGNORE INTO historical_backfill(article_id,version_hash,state,updated_at) VALUES(?,?,?,?)", (article["id"], article["current_hash"], state, now()))
+        db.execute("INSERT INTO meta VALUES('historical_backfill_started',?)", (now(),))
+
+
+def progress(db):
+    counts = {r["state"]: r["n"] for r in rows(db, "SELECT state,count(*) n FROM historical_backfill GROUP BY state")}
+    return {"started_at": meta(db, "historical_backfill_started"), "total": sum(counts.values()),
+            "completed": counts.get("done", 0), "remaining": counts.get("pending", 0),
+            "needs_review": counts.get("needs_review", 0), "unavailable": counts.get("unavailable", 0),
+            "note": "歷史人物歸屬與新聞級分流；需要查核者仍須完成主張擷取及證據分析。依既有免費額度與排程續跑。"}
+
+
+def public_triage(db):
+    result = rows(db, """SELECT t.* FROM article_triage t JOIN articles a ON a.id=t.article_id
+        WHERE t.version_hash=a.current_hash AND a.availability='available'
+        AND t.id=(SELECT max(n.id) FROM article_triage n WHERE n.article_id=t.article_id AND n.version_hash=t.version_hash)
+        ORDER BY t.id DESC""")
+    for record in result:
+        record["classification_label"] = LABELS[record["classification"]]
+    return result
+
+
+def clean_batch(result):
+    if not isinstance(result, dict) or not isinstance(result.get("articles"), list) or not 0 < len(result["articles"]) <= 10:
+        raise ValueError("歷史補處理必須提供1至10篇文章結果")
+    cleaned = []
+    for item in result["articles"]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("version_hash"), str):
+            raise ValueError("歷史文章識別碼格式錯誤")
+        if item.get("classification") not in tuple(CLASSES) or item.get("scope") not in ("headline", "reporter"):
+            raise ValueError("歷史分流分類或來源範圍錯誤")
+        if not isinstance(item.get("reason"), str) or not 0 < len(item["reason"].strip()) <= 400 or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 120:
+            raise ValueError("歷史分流理由或節錄錯誤")
+        people = item.get("people")
+        if not isinstance(people, list) or len(people) > 4 or any(not isinstance(p, dict) for p in people):
+            raise ValueError("歷史人物歸屬須為至多4人的陣列")
+        for p in people:
+            if not isinstance(p.get("name"), str) or not isinstance(p.get("quote"), str) or not 0 < len(p["quote"]) <= 120 or p.get("scope") not in ("headline", "reporter"):
+                raise ValueError("歷史人物歸屬缺少姓名或節錄")
+        cleaned.append({**{k: item[k] for k in ("id", "version_hash", "classification", "reason", "quote", "scope")},
+                        "people": [{k: p[k] for k in ("name", "quote", "scope")} for p in people]})
+    return {"articles": cleaned}
+
+
+def next_batch(db, cfg):
+    settings = cfg["backfill"]
+    batch, chars = [], 0
+    max_articles = min(settings["max_articles_per_batch"], int(meta(db, "backfill_batch_size", "10")))
+    for article in rows(db, """SELECT a.*,q.attempts FROM historical_backfill q JOIN articles a ON a.id=q.article_id
+            WHERE q.state='pending' ORDER BY a.first_seen,a.id"""):
+        if article["availability"] != "available":
+            db.execute("UPDATE historical_backfill SET state='unavailable',updated_at=? WHERE article_id=?", (now(), article["id"]))
+            continue
+        version = db.execute("SELECT * FROM versions WHERE article_id=? AND hash=?", (article["id"], article["current_hash"])).fetchone()
+        if not version:
+            raise ValueError("歷史文章缺少現行來源版本")
+        body = version["body"][:settings["max_body_chars"]]
+        title = article["title"][:400]
+        size = len(body) + len(title)
+        if batch and (chars + size > settings["max_batch_chars"] or len(batch) >= max_articles):
+            break
+        complete = article["kind"] == "news" and article["content_kind"] == "full_article" and bool(body) and len(body) == len(version["body"]) and title == article["title"]
+        batch.append({"article": article, "version": dict(version), "input": {
+            "id": article["id"], "version_hash": article["current_hash"], "title": title, "body": body,
+            "complete_text": complete, "date": article["published_at"], "retry": article["attempts"]}})
+        chars += size
+    db.commit()
+    return batch
+
+
+def prepare_batch(db, batch, result, cfg):
+    items = clean_batch(result)["articles"]
+    expected = {b["article"]["id"]: b for b in batch}
+    if len(items) != len(expected) or {i["id"] for i in items} != set(expected):
+        raise ValueError("歷史分流缺篇、重複或混入其他文章")
+    factual = {s["article_id"] for s in public_screenings(db) if s["is_current"] and s["classification"] in {"requires_check", "reused"}}
+    prepared = []
+    for item in items:
+        source = expected[item["id"]]
+        article, version = source["article"], source["version"]
+        if item["version_hash"] != version["hash"]:
+            raise ValueError("歷史分流來源版本不符")
+        quote = normalize(item["quote"])
+        text = source["input"]["title"] if item["scope"] == "headline" else source["input"]["body"]
+        if quote not in normalize(text):
+            raise ValueError("歷史分流節錄未逐字存在送入模型的對應文章")
+        # Person proof must be in this article AND in the text actually supplied.
+        mentions = prepare_mentions(item["people"], {**article, "title": source["input"]["title"]}, {**version, "body": source["input"]["body"]})
+        decision, reason = item["classification"], normalize(item["reason"])
+        if article["id"] in factual:
+            decision, reason = "requires_check", "既有現行初篩含待查事實，保留原查核流程。模型分流理由：" + reason
+        elif not source["input"]["complete_text"] and decision in {"routine_report", "non_factual"}:
+            decision, reason = "needs_context", "來源非完整新聞文字或本輪輸入已截斷，不直接歸檔。模型分流理由：" + reason
+        prepared.append((source, {**item, "classification": decision, "model_classification": item["classification"], "reason": reason, "quote": quote}, mentions))
+    return prepared
+
+
+def process_backfill(db, provider, cfg):
+    # Lazy import keeps the provider and its existing quota/cache machinery shared.
+    from .ai import Deferred, extract_claims
+    for _ in range(cfg["backfill"]["max_batches_per_run"]):
+        batch = next_batch(db, cfg)
+        if not batch:
+            return
+        payload = {"articles": [b["input"] for b in batch]}
+        task = "historical-backfill-v1:" + digest(jdump(payload))
+        try:
+            result = provider.generate(task, "backfill", 0, (ROOT / "prompts/backfill.md").read_text(encoding="utf-8"), payload)
+        except Deferred as exc:
+            if exc.reduce_batch and len(batch) > 1:
+                setmeta(db, "backfill_batch_size", str(max(1, len(batch) // 2)))
+                continue
+            raise
+        try:
+            prepared = prepare_batch(db, batch, result, cfg)
+        except ValueError as exc:
+            with db:
+                for source in batch:
+                    db.execute("UPDATE historical_backfill SET attempts=attempts+1,state=CASE WHEN attempts>=2 THEN 'needs_review' ELSE 'pending' END,updated_at=? WHERE article_id=?", (now(), source["article"]["id"]))
+            if len(batch) > 1:
+                setmeta(db, "backfill_batch_size", str(max(1, len(batch) // 2)))
+            raise Deferred(str(exc)) from exc
+        for source, item, mentions in prepared:
+            article, version = source["article"], source["version"]
+            decision = item["classification"]
+            if decision in {"routine_report", "non_factual"}:
+                candidate = {"classification": decision, "claim_type": "routine_information" if decision == "routine_report" else "opinion",
+                             "target": "", "speaker": "未確認", "verification_types": [], "reason": item["reason"],
+                             "quote": item["quote"], "text": item["quote"], "scope": item["scope"], "context_key": "不適用"}
+                class PreparedProvider:
+                    def generate(self, *args, **kwargs):
+                        return {"screenings": [candidate], "people": item["people"]}
+                extract_claims(db, PreparedProvider(), article, version, cfg)
+            with db:
+                db.executemany("INSERT OR IGNORE INTO person_mentions VALUES(?,?,?,?,?,?,?)", mentions)
+                db.execute("INSERT OR IGNORE INTO article_triage(article_id,version_hash,classification,model_classification,reason,excerpt,scope,model,input_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (article["id"], version["hash"], decision, item["model_classification"], item["reason"], item["quote"], item["scope"], cfg["ai"]["model"], digest(jdump([payload, item])), now()))
+                db.execute("UPDATE historical_backfill SET state='done',version_hash=?,updated_at=? WHERE article_id=?", (version["hash"], now(), article["id"]))

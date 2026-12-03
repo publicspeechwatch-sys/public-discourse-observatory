@@ -15,6 +15,7 @@ from .core import ROOT, STATUSES, digest, jdump, meta, now, quota_day, rows
 from .screening import CLASSIFICATIONS, CLAIM_TYPES, eligible_claims_sql, public_screenings
 from .verification import VERIFICATION_TYPES, SPECS, CRITERIA_LABELS, clean_reviews
 from .people import ROLE_LABELS, ROUTING_LABELS, build_people, current_mentions, sync_known_mentions
+from .backfill import progress as backfill_progress, public_triage
 
 
 def esc(value):
@@ -76,6 +77,7 @@ def export_data(db, cfg, sources):
     pending_articles = sum(a["extraction_state"] == "pending" for a in articles)
     status = {"built_at": now(), "last_collection": meta(db, "last_collection"), "last_successful_run": meta(db, "last_successful_run"), "ai_state": meta(db, "ai_state", "尚未執行 AI 查核"), "paused": not cfg["publication"]["enabled"], "today_checks": db.execute("SELECT count(*) FROM checks WHERE substr(created_at,1,10)=?", (now()[:10],)).fetchone()[0], "checks_total": db.execute("SELECT count(*) FROM checks").fetchone()[0], "pending_claims": sum(c["status"] == "尚未查核" or c["recheck"] for c in claims), "pending_articles": pending_articles, "usage": usage[0] if usage else {"day": quota_day(), "requests": 0, "tokens": 0, "reserved_tokens": 0}, "limits": cfg["ai"], "source_health": source_health, "failures": rows(db, "SELECT source_id,kind,detail,created_at FROM health WHERE success=0 ORDER BY id DESC LIMIT 50"), "timing_note": "GitHub Actions 排程可能延遲；無準時或完整收錄保證。每日查核統計以 UTC；API 額度以美西日期計算。"}
     status["last_daily_health"] = meta(db, "last_daily_health")
+    status["backfill"] = backfill_progress(db)
     screenings = public_screenings(db)
     status["screening_counts"] = {label: sum(s["is_current"] and s["classification"] == key for s in screenings) for key, label in CLASSIFICATIONS.items()}
     status["pending_screening_articles"] = pending_articles
@@ -83,6 +85,10 @@ def export_data(db, cfg, sources):
     status["pending_claims"] = db.execute("SELECT count(*) FROM claims WHERE (status='尚未查核' OR recheck=1) AND " + eligible_claims_sql()).fetchone()[0]
     data = {"schema_version": 3, "generated_at": now(), "articles": articles, "claims": claims, "versions": versions, "observations": observations, "occurrences": rows(db, "SELECT * FROM occurrences"), "evidence": rows(db, "SELECT * FROM evidence"), "checks": rows(db, "SELECT * FROM checks ORDER BY id DESC"), "corrections": rows(db, "SELECT * FROM corrections ORDER BY id DESC"), "polarization": rows(db, "SELECT * FROM polarization"), "status": status, "runs": public_runs(db), "screenings": screenings}
     data["person_mentions"] = current_mentions(db)
+    data["article_triage"] = public_triage(db)
+    triaged_ids = {t["article_id"] for t in data["article_triage"]}
+    status["pending_extraction_articles"] = pending_articles
+    status["pending_screening_articles"] = sum(a["extraction_state"] == "pending" and a["id"] not in triaged_ids for a in articles)
     sync_known_mentions(db, data)
     data["person_mentions"] = current_mentions(db)
     data["people"] = build_people(data)
@@ -140,6 +146,17 @@ def screening_card(record):
     return f'<article class="screening-card" data-classification="{esc(record["classification"])}">{badge(record["classification_label"])}<p class="meta-line">{esc(scope)} · {esc(record["created_at"])} · {esc(record["classifier_version"])}</p><h3>{esc(record["text"])}</h3>{focus}<blockquote>{esc(record["excerpt"])}</blockquote><p><strong>分類理由：</strong>{esc(record["reason"])}</p><small>{esc(source_note)} · 初篩不判定事實真假。</small>{reused}<p><code>來源版本 SHA-256 {record["version_hash"]}</code></p></article>'
 
 
+def triage_card(record):
+    return f'<article class="screening-card">{badge("新聞級初步分流：" + record["classification_label"])}<blockquote>{esc(record["excerpt"])}</blockquote><p><strong>分流理由：</strong>{esc(record["reason"])}</p><small>節錄已逐字核對來源文字。這是歷史補處理的新聞級分流，待查內容仍須主張擷取及證據查核。</small><p><code>來源版本 SHA-256 {esc(record["version_hash"])}</code></p></article>'
+
+
+def backfill_content(data):
+    p = data["status"].get("backfill", {})
+    if not p.get("started_at"):
+        return ""
+    return f'<section class="callout" id="historical-backfill"><h2>歷史新聞補處理進度</h2><p><strong>{p["completed"]} / {p["total"]}</strong> 篇已補處理或可沿用現行結果；剩餘 {p["remaining"]} 篇，需另行檢視 {p["needs_review"]} 篇，來源無法取得 {p["unavailable"]} 篇。</p><p>補人物歸屬與初步分流；一般資訊或純意見直接歸檔，待查事實維持原流程。來源不足不直接歸檔。進度隨後續排程及可用額度更新。</p></section>'
+
+
 def verification_review_html(payload):
     reviews = clean_reviews(payload.get("verification_reviews"))
     content = ""
@@ -188,7 +205,8 @@ def event_page(event_id, articles, data, cfg):
     body += ''.join(f'<blockquote>{esc(o["quote"])}</blockquote><small>來源：Gemini 影音分析；可能有轉錄及時間誤差，未獨立核實。</small>' for o in originals) or '<p class="muted">尚無經授權可公開的逐字稿；不補寫未取得的內容。</p>'
     body += '</section><section id="screening"><h2>查核必要性初篩</h2><p>先判斷是否有可查證內容，再決定是否送入六代理。分類不代表真假；混合意見與事實需拆開。</p>'
     current_screenings = [s for s in data["screenings"] if s["article_id"] in ids and s["is_current"]]
-    body += ''.join(screening_card(s) for s in current_screenings) or '<p class="muted">尚未完成初篩；等待 API 設定、額度或補跑。尚未初篩不代表不需要查核。</p>'
+    triage = [t for t in data.get("article_triage", []) if t["article_id"] in ids and not any(s["article_id"] == t["article_id"] for s in current_screenings)]
+    body += (''.join(screening_card(s) for s in current_screenings) + ''.join(triage_card(t) for t in triage)) or '<p class="muted">尚未完成初篩；等待 API 設定、額度或補跑。尚未初篩不代表不需要查核。</p>'
     history = [s for s in data["screenings"] if s["article_id"] in ids and not s["is_current"]]
     if history:
         body += '<details><summary>歷史初篩紀錄（舊版本或已被重新初篩取代）</summary>' + ''.join(screening_card(s) for s in history) + '</details>'
@@ -196,7 +214,7 @@ def event_page(event_id, articles, data, cfg):
     for c in claims:
         body += f'<article id="claim-{c["id"]}" class="claim-box">{badge(c["status"])}<h3>{esc(c["text"])}</h3><p>分析對象：{esc({"headline":"新聞標題","reporter":"記者文字／轉述","original":"AI 擷取原始影音，未獨立核實"}.get(c["scope"], c["scope"]))} · 報導提及人物：{esc(c["speaker"])}</p><p>{esc(c["context_key"])}</p><code>{c["id"]}</code></article>'
     if not claims:
-        body += '<p class="muted">' + ('目前初篩沒有可送交六代理的主張；請查看非事實或需補充脈絡的分類理由。' if current_screenings else '尚未完成初篩。收錄新聞不代表已完成查核。') + '</p>'
+        body += '<p class="muted">' + ('目前初篩沒有可送交六代理的主張；請查看一般報導、非事實或需補充脈絡的分類理由。' if current_screenings else '已完成新聞級初步分流，尚待主張擷取或補足脈絡。' if triage else '尚未完成初篩。收錄新聞不代表已完成查核。') + '</p>'
     body += '</section><section><h2><span>06</span> AI 查核摘要</h2>'
     body += ''.join(f'<article>{badge(c["status"])}<p>{esc(c["summary"] or "尚未查核；等待 API 設定或可用額度。")}</p></article>' for c in claims) or '<p>尚未查核。</p>'
     for claim in claims:
@@ -278,6 +296,7 @@ def build(db, cfg, sources, out=None):
 <div class="content-layout"><section id="latest"><div class="section-heading"><div><p class="eyebrow">LATEST OBSERVATIONS</p><h2>最新觀測</h2></div><a href="search/">搜尋全部紀錄 ↗</a></div><div class="filter-bar"><div class="tabs" role="group" aria-label="內容類別"><button class="active" data-kind="all">全部</button><button data-kind="news">新聞</button><button data-kind="youtube">影音</button><button data-kind="checked">已有查核</button></div><label class="compact-select">來源 <select id="source-filter"><option value="">全部媒體</option></select></label></div><div id="records" aria-live="polite"><p class="muted">正在讀取公開紀錄…</p></div><button id="load-more" class="button outline" hidden>顯示更多紀錄</button></section><aside class="sidebar"><div class="note-panel"><span class="tiny-label">READING THIS SITE</span><h3>收錄 ≠ 已經查核</h3><p>每筆主張都會標示目前狀態。證據不足時，我們保留「無法判定」。</p><a href="methods/">八種查核狀態 →</a></div><div class="sidebar-block"><h3>一筆查核，如何形成？</h3><ol class="steps"><li><b>保留來源</b><span>原始報導與必要引述</span></li><li><b>六代理獨立分析</b><span>支持、反證、脈絡與來源</span></li><li><b>交叉檢驗證據</b><span>公開限制與未解分歧</span></li><li><b>持續追蹤修正</b><span>新聞版本與查核歷史</span></li></ol></div><div class="sidebar-block"><h3>來源運作狀態</h3><div id="source-summary"></div><a class="small-link" href="media/">查看收集成功率與缺漏 ↗</a></div><a class="tool-promo" href="tools/"><span>開放工具 ↗</span><h3>讓討論回到議題本身</h3><p>複製反極化分析 Prompt<br>在 Threads / Meta AI 使用。</p></a></aside></div>'''
     homepage = homepage.replace('<div class="content-layout">', '<section class="people-overview"><div class="section-heading"><h2>依人物查看</h2><a href="people/">全部人物分類</a></div><p class="muted">發言者與被指涉人物分開呈現；尚待辨識的報導可於下方查看。</p><div class="directory">' + people_directory(data["people"][:6], "") + '</div></section><div class="content-layout">', 1)
     homepage = homepage.replace('<label class="compact-select">來源', '<label class="compact-select person-select">人物 <select id="person-filter"><option value="">全部人物</option>' + ''.join(f'<option value="{p["id"]}">{esc(p["name"])}</option>' for p in data["people"]) + '<option value="unidentified">尚待辨識人物</option></select></label><label class="compact-select">來源', 1)
+    homepage = backfill_content(data) + homepage
     pages = {"": ("今日觀測", homepage),
         "search/": ("議題與主張搜尋", header("SEARCH THE RECORD", "議題與主張搜尋", "搜尋報導標題、人物、具體主張與證據。所有結果來自已收錄的公開紀錄。") + '<form id="search-form" class="search-form"><label for="query">關鍵字</label><input id="query" name="q" type="search" placeholder="輸入議題、人物或主張…"><select id="status-filter" aria-label="查核狀態"><option value="">所有查核狀態</option>' + ''.join(f'<option>{s}</option>' for s in STATUSES) + '</select><button class="button dark">搜尋</button></form><div id="search-results" aria-live="polite"></div>'),
         "people/": ("人物分類", header("PEOPLE IN THE RECORD", "依人物查看言論與報導", "一般新聞也能先歸屬人物；歸屬與查核必要性分開處理。分開查看發言者、被指涉人物與文字提及，並依初篩處理方式篩選。新姓名須有來源依據，不提供人物誠信或極化排行榜。") + '<label class="people-search">搜尋人物 <input id="people-query" type="search" placeholder="輸入人物姓名" autocomplete="off"></label><p id="people-result-count" role="status"></p><div id="people-directory" class="directory">' + people_directory(data["people"]) + '</div><p id="people-no-match" class="empty" hidden>找不到這個姓名的現行人物分類；請到主張搜尋查看尚待辨識的報導。</p>'),
@@ -290,6 +309,7 @@ def build(db, cfg, sources, out=None):
         "status/": ("系統運作狀態", header("SYSTEM STATUS", "系統運作狀態", "公開收集、查核、配額、待處理工作與失敗紀錄。此頁是最近一次成功建置的快照。") + '<div id="system-status"></div>'),
         "corrections/": ("錯誤回報與更正", header("CORRECTIONS & ACCOUNTABILITY", "錯誤回報與更正", "每項查核都可以修正。回報請附永久網址、主張 ID、錯誤位置與可核對的新證據。") + '<div class="callout"><h2>提交錯誤或重新查核</h2><p>透過 GitHub Issues 表單回報。管理員加上 recheck 標籤後由程式自動重新排隊；這是防濫用的操作控制，不是逐篇發布審核。</p>' + (link('https://github.com/' + cfg["site"]["repository"] + '/issues/new/choose', '開啟回報表單') if cfg["site"]["repository"] else '<p>尚未設定 GitHub 儲存庫；部署後此處會顯示回報入口。</p>') + '</div><h2>查核更正紀錄</h2><div id="corrections"></div>')}
     screening_content = header("SCREENING BEFORE FACT CHECKING", "查核必要性初篩", "優先查證對個人、團體的具體事實指控，以及對過往說法的澄清或否認。公開分類、指涉對象、理由與原文節錄。")
+    screening_content += backfill_content(data)
     screening_content += '<div class="callout"><h2>先找出需要證據的指控與澄清</h2><p>具體說某人做過某事、某團體收過某筆款項、或否認自己曾說過某句話，都是優先候選。單純辱罵或政策評價不會因語氣強烈就送查。</p><p>澄清須對照當前說法、歷史原話與完整上下文；沒有找到紀錄不代表從未說過。已要求重新查核的案件先處理，其次為上述三類，其他可驗證事實保留一般順位。</p></div>'
     screening_content += '<div class="callout"><p>需要查核：送入六代理。非事實主張：不判定真假，可另做論述分析。需補充脈絡：保留待補資料。沿用既有查核：由程式精確比對脈絡、來源版本及證據狀態，不依立場或媒體名聲免查。</p><p>每篇最多初篩 ' + str(cfg["screening"]["max_items_per_article"]) + ' 項，模型擷取受內容及額度限制，不代表全文完全涵蓋。</p></div>'
     screening_content += '<h2>六個查證面向</h2><p>同一主張可以有多個面向；標註面向不表示已完成查核。指控與澄清仍優先。</p><div class="table-wrap"><table><thead><tr><th>面向</th><th>查證要求與限制</th></tr></thead><tbody>' + ''.join(f'<tr><td>{esc(spec["label"])}</td><td>{esc(spec["guidance"])}</td></tr>' for spec in SPECS.values()) + '</tbody></table></div>'
@@ -305,10 +325,12 @@ def build(db, cfg, sources, out=None):
         screening_content += '<p class="empty">尚未完成初篩；沒有使用示範分類資料。</p>'
     screening_content += '</div><p id="screening-no-match" hidden>沒有符合此分類的初篩紀錄。</p><h2>尚待初篩的報導與影音</h2><p>尚未初篩不代表免查；缺少 API 金鑰或額度時保留佇列。</p><ul>'
     for a in data["articles"]:
-        if a["extraction_state"] == "pending":
+        if a["extraction_state"] == "pending" and not any(t["article_id"] == a["id"] for t in data.get("article_triage", [])):
             screening_content += f'<li><a href="../events/{a["event_id"]}/#screening">{esc(a["title"])}</a> · 報導 ID <code>{a["id"]}</code></li>'
     screening_content += '</ul><p><a href="../data/screenings.json">下載初篩 JSON ↓</a> · <a href="../data/screenings.csv">下載初篩 CSV ↓</a></p>'
     pages["screening/"] = ("查核必要性初篩", screening_content)
+    if data.get("article_triage"):
+        pages["screening/"] = ("查核必要性初篩", screening_content + '<h2>歷史新聞級初步分流</h2><p>待查事實維持主張擷取流程；這裡的分流不代表已完成查核。</p>' + ''.join('<p><a href="../events/' + by_id[t["article_id"]]["event_id"] + '/#screening">' + esc(by_id[t["article_id"]]["title"]) + '</a></p>' + triage_card(t) for t in data["article_triage"]))
     title, content = pages["data/"]
     pages["data/"] = (title, content + '<p><a href="../data/screenings.json" download>查核初篩 JSON ↓</a> · <a href="../data/screenings.csv" download>查核初篩 CSV ↓</a></p>')
     title, content = pages["methods/"]

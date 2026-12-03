@@ -64,3 +64,10 @@ test('routine reports render as archived information rather than missing context
  assert.match(nodes['#records'].innerHTML,/初篩：一般報導，僅歸檔/);
  assert.doesNotMatch(nodes['#records'].innerHTML,/待補充脈絡|非事實主張/);
 });
+test('historical factual triage is shown as awaiting extraction rather than archived',async()=>{
+ const nodes=Object.fromEntries(['#records','#source-filter','#load-more','#source-summary'].map(s=>[s,element()]));
+ const articles=[{id:'a',current_hash:'v',event_id:'ea',title:'歷史新聞',kind:'news',source_name:'測試來源',excerpt:'節錄'}];
+ await load(nodes,{}, {articles,status:{source_health:[]},article_triage:[{article_id:'a',version_hash:'v',classification:'requires_check',classification_label:'需查核，保留主張擷取'}]});
+ assert.match(nodes['#records'].innerHTML,/初步分流：需查核，保留主張擷取/);
+ assert.doesNotMatch(nodes['#records'].innerHTML,/一般報導，僅歸檔|非事實主張/);
+});

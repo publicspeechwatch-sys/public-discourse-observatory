@@ -1,0 +1,226 @@
+"""Synthetic historical news; no live API, political verdicts or production data."""
+import copy
+from unittest.mock import patch
+
+from test_observatory import Base, FixtureProvider
+from observatory.ai import Deferred, extract_claims, run_ai, validated_output
+from observatory.backfill import clean_batch, next_batch, prepare_batch, process_backfill, progress, public_triage, request_backfill
+from observatory.collect import store_article
+from observatory.core import rows
+from observatory.screening import pending_claims, public_screenings
+from observatory.site import build, export_data
+from scripts.check_site import check
+
+
+class BatchProvider:
+    key = "TEST_ONLY"
+
+    def __init__(self, classifications=None, fail_after=None):
+        self.calls = []
+        self.classifications = classifications or {}
+        self.fail_after = fail_after
+
+    def generate(self, task_key, agent, round_no, template, payload, **kwargs):
+        if self.fail_after is not None and len(self.calls) >= self.fail_after:
+            raise Deferred("TEST quota exhausted")
+        self.calls.append(copy.deepcopy(payload))
+        assert agent == "backfill", "Backfill must not invoke six-agent checks"
+        return {"articles": [{"id": a["id"], "version_hash": a["version_hash"], "classification": self.classifications.get(a["id"], "routine_report"),
+                              "reason": "單純活動資訊。", "quote": a["body"][:40], "scope": "reporter",
+                              "people": [{"name": "陳明", "quote": "陳明", "scope": "reporter"}]} for a in payload["articles"]]}
+
+
+class BackfillTests(Base):
+    def articles(self, count=3):
+        result = []
+        for i in range(count):
+            self.item.update(url=f"https://example.org/history/{i}", title=f"活動消息{i}", body="陳明出席社區活動。")
+            result.append(store_article(self.db, self.source, self.item))
+        return result
+
+    def test_scope_is_fixed_across_retries_and_excludes_later_articles(self):
+        self.articles(3)
+        request_backfill(self.db)
+        self.articles(4)
+        request_backfill(self.db)
+        self.assertEqual(progress(self.db)["total"], 3)
+        self.assertEqual(progress(self.db)["remaining"], 3)
+
+    def test_existing_valid_v4_is_reused_but_legacy_unprocessed_is_queued(self):
+        self.articles(2)
+        article = dict(self.db.execute("SELECT * FROM articles LIMIT 1").fetchone())
+        version = dict(self.db.execute("SELECT * FROM versions WHERE article_id=?", (article["id"],)).fetchone())
+        screen = {"classification": "routine_report", "claim_type": "routine_information", "target": "", "reason": "活動資訊。",
+                  "quote": "陳明出席社區活動。", "scope": "reporter", "verification_types": []}
+        extract_claims(self.db, FixtureProvider({"screenings": [screen]}), article, version, self.cfg)
+        request_backfill(self.db)
+        self.assertEqual(progress(self.db)["completed"], 1)
+        self.assertEqual(progress(self.db)["remaining"], 1)
+
+    def test_multiple_old_articles_archive_in_one_call_without_fact_claims(self):
+        self.articles(3)
+        request_backfill(self.db)
+        provider = BatchProvider()
+        process_backfill(self.db, provider, self.cfg)
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(progress(self.db)["completed"], 3)
+        self.assertEqual(progress(self.db)["remaining"], 0)
+        self.assertEqual(len(public_screenings(self.db)), 3)
+        self.assertEqual(len(public_triage(self.db)), 3)
+        self.assertEqual(pending_claims(self.db, 10), [])
+        data = export_data(self.db, self.cfg, [self.source])
+        self.assertEqual(data["people"][0]["article_count"], 3)
+        self.assertTrue(all(r["routing"] == "archive_only" for r in data["people"][0]["records"]))
+        out = self.path / "site"
+        build(self.db, self.cfg, [self.source], out)
+        self.assertEqual(check(out)["links"], "passed")
+        self.assertIn("3 / 3", (out / "screening/index.html").read_text(encoding="utf-8"))
+
+    def test_factual_news_is_attributed_but_retains_pending_extraction(self):
+        ids = self.articles(2)
+        request_backfill(self.db)
+        process_backfill(self.db, BatchProvider({ids[0]: "requires_check", ids[1]: "non_factual"}), self.cfg)
+        data = export_data(self.db, self.cfg, [self.source])
+        factual = next(a for a in data["articles"] if a["id"] == ids[0])
+        self.assertEqual(factual["extraction_state"], "pending")
+        self.assertFalse(any(s["article_id"] == ids[0] for s in data["screenings"]))
+        person = data["people"][0]
+        self.assertEqual(next(r for r in person["records"] if r["article_id"] == ids[0])["routing"], "factual")
+        self.assertEqual(data["claims"], [])
+        out = self.path / "site"
+        build(self.db, self.cfg, [self.source], out)
+        event = (out / "events" / factual["event_id"] / "index.html").read_text(encoding="utf-8")
+        self.assertIn("新聞級初步分流", event)
+        self.assertIn("需查核，保留主張擷取", event)
+
+    def test_excerpt_video_and_truncated_news_cannot_be_directly_archived(self):
+        ids = self.articles(3)
+        self.db.execute("UPDATE articles SET content_kind='feed_excerpt' WHERE id=?", (ids[0],))
+        self.db.execute("UPDATE articles SET kind='youtube' WHERE id=?", (ids[1],))
+        self.db.execute("UPDATE versions SET body=? WHERE article_id=?", ("陳明" + "很長的報導內容" * 2000, ids[2]))
+        self.db.commit()
+        request_backfill(self.db)
+        process_backfill(self.db, BatchProvider(), self.cfg)
+        self.assertEqual({r["classification"] for r in public_triage(self.db)}, {"needs_context"})
+        self.assertEqual(public_screenings(self.db), [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM articles WHERE extraction_state='pending'").fetchone()[0], 3)
+
+    def test_existing_current_factual_screening_cannot_be_overwritten_by_archive(self):
+        ids = self.articles(1)
+        article = dict(self.db.execute("SELECT * FROM articles").fetchone())
+        version = dict(self.db.execute("SELECT * FROM versions").fetchone())
+        candidate = {"classification": "requires_check", "claim_type": "person_accusation", "target": "陳明", "speaker": "未確認",
+                     "verification_types": [], "reason": "測試用待查事實。", "quote": "陳明出席社區活動。", "scope": "reporter", "context_key": "固定測試條件"}
+        extract_claims(self.db, FixtureProvider({"screenings": [candidate]}), article, version, self.cfg)
+        self.db.execute("UPDATE screening_batches SET classifier_version='screening-v3'")
+        self.db.commit()
+        request_backfill(self.db)
+        process_backfill(self.db, BatchProvider(), self.cfg)
+        self.assertEqual(public_triage(self.db)[0]["classification"], "requires_check")
+        self.assertEqual([s["classification"] for s in public_screenings(self.db) if s["is_current"]], ["requires_check"])
+        self.assertEqual(len(pending_claims(self.db, 10)), 1)
+
+    def test_quota_interruption_keeps_completed_work_and_resumes_remaining(self):
+        self.articles(3)
+        self.cfg["backfill"]["max_articles_per_batch"] = 1
+        request_backfill(self.db)
+        with self.assertRaises(Deferred):
+            process_backfill(self.db, BatchProvider(fail_after=1), self.cfg)
+        self.assertEqual(progress(self.db)["completed"], 1)
+        self.assertEqual(progress(self.db)["remaining"], 2)
+        process_backfill(self.db, BatchProvider(), self.cfg)
+        self.assertEqual(progress(self.db)["completed"], 3)
+        self.assertEqual(len(public_screenings(self.db)), 3)
+
+    def test_missing_duplicate_wrong_version_or_cross_article_quote_rejects_whole_batch(self):
+        self.articles(2)
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        good = BatchProvider().generate("", "backfill", 0, "", {"articles": [b["input"] for b in batch]})
+        missing = {"articles": good["articles"][:1]}
+        duplicate = {"articles": [good["articles"][0]] * 2}
+        wrong = copy.deepcopy(good); wrong["articles"][0]["version_hash"] = "old"
+        quote = copy.deepcopy(good); quote["articles"][0]["quote"] = "不存在此篇的文字"
+        person = copy.deepcopy(good); person["articles"][0]["people"][0]["name"] = "王建強"
+        for bad in (missing, duplicate, wrong, quote, person):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                prepare_batch(self.db, batch, bad, self.cfg)
+        self.assertEqual(public_triage(self.db), [])
+        self.assertEqual(public_screenings(self.db), [])
+        self.assertEqual(progress(self.db)["remaining"], 2)
+
+    def test_changed_version_is_used_and_old_triage_not_published(self):
+        self.articles(1)
+        request_backfill(self.db)
+        old_hash = self.db.execute("SELECT current_hash FROM articles").fetchone()[0]
+        self.item["body"] = "陳明出席另一場活動。"
+        store_article(self.db, self.source, self.item)
+        process_backfill(self.db, BatchProvider(), self.cfg)
+        self.assertNotEqual(public_triage(self.db)[0]["version_hash"], old_hash)
+        self.item["body"] = "活動延期。"
+        store_article(self.db, self.source, self.item)
+        self.assertEqual(public_triage(self.db), [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM article_triage").fetchone()[0], 1)
+
+    def test_unavailable_sources_report_separately_and_batch_is_size_bounded(self):
+        ids = self.articles(12)
+        self.db.execute("UPDATE articles SET availability='gone' WHERE id=?", (ids[0],)); self.db.commit()
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        self.assertEqual(progress(self.db)["unavailable"], 1)
+        self.assertEqual(len(batch), 10)
+        self.assertLessEqual(sum(len(b["input"]["body"]) + len(b["input"]["title"]) for b in batch), self.cfg["backfill"]["max_batch_chars"])
+
+    def test_backfill_only_mode_does_not_start_six_agents_after_finishing(self):
+        self.articles(2)
+        request_backfill(self.db)
+        provider = BatchProvider()
+        with patch("observatory.ai.Gemini", return_value=provider):
+            run_ai(self.db, None, self.cfg, backfill_only=True)
+        self.assertEqual(progress(self.db)["completed"], 2)
+        self.assertEqual(len(provider.calls), 1)
+
+    def test_malformed_output_cannot_become_a_valid_cached_backfill(self):
+        for output in ({}, {"articles": []}, {"articles": [None]}, {"articles": [{"id": "a", "version_hash": "v", "classification": []}]}):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                validated_output(output, "backfill")
+
+    def test_truncated_model_output_retries_smaller_batches_without_marking_archived(self):
+        self.articles(4)
+        request_backfill(self.db)
+        class TruncatedOnce(BatchProvider):
+            truncated = False
+            def generate(self, *args, **kwargs):
+                if not self.truncated:
+                    self.truncated = True
+                    raise Deferred("TEST truncated", reduce_batch=True)
+                return super().generate(*args, **kwargs)
+        provider = TruncatedOnce()
+        process_backfill(self.db, provider, self.cfg)
+        self.assertEqual(progress(self.db)["completed"], 4)
+        self.assertEqual([len(p["articles"]) for p in provider.calls], [2, 2])
+
+    def test_repeated_invalid_evidence_is_reported_for_review_not_falsely_completed(self):
+        self.articles(1)
+        request_backfill(self.db)
+        class InvalidQuote(BatchProvider):
+            def generate(self, *args, **kwargs):
+                result = super().generate(*args, **kwargs)
+                result["articles"][0]["quote"] = "來源沒有這句話"
+                return result
+        for _ in range(3):
+            with self.assertRaises(Deferred):
+                process_backfill(self.db, InvalidQuote(), self.cfg)
+        p = progress(self.db)
+        self.assertEqual(p["completed"], 0)
+        self.assertEqual(p["remaining"], 0)
+        self.assertEqual(p["needs_review"], 1)
+        self.assertEqual(public_triage(self.db), [])
+
+    def test_no_api_key_keeps_history_pending_without_fabricating_attribution(self):
+        self.articles(2)
+        request_backfill(self.db)
+        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
+            run_ai(self.db, None, self.cfg, backfill_only=True)
+        self.assertEqual(progress(self.db)["remaining"], 2)
+        self.assertEqual(public_triage(self.db), [])

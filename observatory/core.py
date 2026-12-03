@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS person_mentions(
  article_id TEXT NOT NULL REFERENCES articles(id),version_hash TEXT NOT NULL,name TEXT NOT NULL,
  scope TEXT NOT NULL,excerpt TEXT NOT NULL,method TEXT NOT NULL,created_at TEXT NOT NULL,
  PRIMARY KEY(article_id,version_hash,name,method));
+CREATE TABLE IF NOT EXISTS historical_backfill(
+ article_id TEXT PRIMARY KEY REFERENCES articles(id),version_hash TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS article_triage(
+ id INTEGER PRIMARY KEY,article_id TEXT NOT NULL REFERENCES articles(id),version_hash TEXT NOT NULL,
+ classification TEXT NOT NULL,model_classification TEXT NOT NULL,reason TEXT NOT NULL,
+ excerpt TEXT NOT NULL,scope TEXT NOT NULL,model TEXT NOT NULL,input_hash TEXT NOT NULL,created_at TEXT NOT NULL,
+ UNIQUE(article_id,version_hash,input_hash));
 CREATE TABLE IF NOT EXISTS occurrences(
  claim_id TEXT NOT NULL REFERENCES claims(id),article_id TEXT NOT NULL REFERENCES articles(id),
  version_hash TEXT NOT NULL,quote TEXT NOT NULL,context TEXT NOT NULL,start_seconds INTEGER,

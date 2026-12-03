@@ -96,5 +96,12 @@
   "screening": {
     "max_items_per_article": 8,
     "reuse_max_age_hours": 24
+  },
+  "backfill": {
+    "enabled": true,
+    "max_articles_per_batch": 10,
+    "max_batch_chars": 12000,
+    "max_body_chars": 6000,
+    "max_batches_per_run": 3
   }
 }

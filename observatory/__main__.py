@@ -14,6 +14,7 @@ from .core import ROOT, config, connect, health, jdump, now, setmeta
 from .network import Client
 from .healthcheck import daily_check
 from .site import build
+from .backfill import request_backfill
 
 
 def request_recheck(db, claim_id):
@@ -35,7 +36,7 @@ def request_rescreen(db, article_id):
 
 def main():
     parser = argparse.ArgumentParser(description="公共言論觀測站")
-    parser.add_argument("command", choices=["run", "collect", "build", "probe", "recheck", "rescreen"])
+    parser.add_argument("command", choices=["run", "collect", "build", "probe", "recheck", "rescreen", "backfill"])
     parser.add_argument("--db", type=Path, default=ROOT / "state/observatory.sqlite")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument("--config", type=Path, default=ROOT / "config.json")
@@ -72,6 +73,8 @@ def main():
             request_recheck(db, args.claim_id)
             print("已排入重查佇列")
             return
+        if args.command in ("run", "backfill") and cfg.get("backfill", {}).get("enabled"):
+            request_backfill(db)
         issue_id = os.getenv("RECHECK_CLAIM_ID", "")
         if issue_id and args.command == "run":
             request_recheck(db, issue_id)
@@ -101,9 +104,9 @@ def main():
                         except Exception as exc:
                             health(db, candidate["source_id"], "screenshot", False, type(exc).__name__)
                 setmeta(db, "last_collection", now())
-        if args.command == "run":
+        if args.command in ("run", "backfill"):
             if cfg["publication"]["enabled"] and not storage_blocked:
-                run_ai(db, client, cfg)
+                run_ai(db, client, cfg, backfill_only=args.command == "backfill")
             else:
                 setmeta(db, "ai_state", "容量達上限：停止新增 AI 工作" if storage_blocked else "PUBLICATION_PAUSED：緊急停止新 AI 結果")
             setmeta(db, "last_successful_run", now())

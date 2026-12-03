@@ -19,6 +19,9 @@ from .people import prepare_mentions
 
 class Deferred(Exception):
     """Persist the queue and resume in a later run, without asserting a result."""
+    def __init__(self, message, *, reduce_batch=False):
+        super().__init__(message)
+        self.reduce_batch = reduce_batch
 
 
 class Provider(Protocol):
@@ -37,6 +40,9 @@ def validated_output(result, agent):
         return value[:limit] if isinstance(value, str) else ""
     def strings(value):
         return [text(v, 400) for v in value[:12] if isinstance(v, str)] if isinstance(value, list) else []
+    if agent == "backfill":
+        from .backfill import clean_batch
+        return clean_batch(result)
     if agent == "extract":
         if not isinstance(result.get("screenings"), list) or not result["screenings"]:
             raise ValueError("必須提供初篩分類、理由及節錄，不接受空白初篩")
@@ -136,7 +142,7 @@ class Gemini:
                 response = json.loads(raw)
                 candidate = response.get("candidates", [{}])[0]
                 if candidate.get("finishReason") != "STOP":
-                    raise Deferred("模型拒答、截斷或未正常完成；保留待查核")
+                    raise Deferred("模型拒答、截斷或未正常完成；保留待查核", reduce_batch=agent == "backfill")
                 text = "".join(p.get("text", "") for p in candidate.get("content", {}).get("parts", []) if not p.get("thought"))
                 result = validated_output(json.loads(text), agent)
                 tokens = int(response.get("usageMetadata", {}).get("totalTokenCount", reserve))
@@ -163,7 +169,7 @@ class Gemini:
                 if isinstance(exc, NetworkError) and attempt < ai["retry_attempts"]:
                     time.sleep(2 ** (attempt + 1))
                     continue
-                raise Deferred(f"Gemini {type(exc).__name__}；輸出未採用") from exc
+                raise Deferred(f"Gemini {type(exc).__name__}；輸出未採用", reduce_batch=agent == "backfill" and isinstance(exc, (ValueError, KeyError, IndexError))) from exc
             except Deferred:
                 self.db.execute("UPDATE api_attempts SET state='not_accepted',finished_at=? WHERE id=?", (now(), attempt_id))
                 self.db.commit()
@@ -348,12 +354,21 @@ def analyze_polarization(db, provider, article, version):
     db.commit()
 
 
-def run_ai(db, client, cfg):
+def run_ai(db, client, cfg, backfill_only=False):
     provider = Gemini(db, client, cfg)
     if not provider.key:
         setmeta(db, "ai_state", "待設定 GEMINI_API_KEY；沒有生成查核結果")
         return
     try:
+        from .backfill import process_backfill, progress
+        if progress(db)["remaining"]:
+            process_backfill(db, provider, cfg)
+            if progress(db)["remaining"]:
+                setmeta(db, "ai_state", "歷史人物補處理進行中；本輪批次已保存，下輪續跑")
+                return
+        if backfill_only:
+            setmeta(db, "ai_state", "本輪歷史人物補處理完成；請查看補處理進度與待查核佇列")
+            return
         eligible = eligible_claims_sql()
         pending = db.execute("SELECT count(*) FROM claims WHERE (status='尚未查核' OR recheck=1) AND " + eligible).fetchone()[0]
         extraction_candidates = rows(db, "SELECT * FROM articles a WHERE extraction_state='pending' AND availability='available' AND (?=0 OR (SELECT count(*) FROM observations o WHERE o.article_id=a.id)>1) ORDER BY (SELECT count(*) FROM observations o WHERE o.article_id=a.id) DESC,first_seen,id LIMIT ?", (pending, cfg["ai"]["max_documents_per_run"]))

@@ -128,7 +128,10 @@ def build_people(data):
             record = relations[name][article_id]
             screens = [s for s in active if s["article_id"] == article_id]
             classes = {s.get("classification") for s in screens}
-            routing = ("pending" if not screens else "factual" if classes & {"requires_check", "reused"}
+            if not classes:
+                classes = {t["classification"] for t in data.get("article_triage", []) if t["article_id"] == article_id
+                           and t["version_hash"] == articles[article_id].get("current_hash")}
+            routing = ("pending" if not classes else "factual" if classes & {"requires_check", "reused"}
                        else "needs_context" if "needs_context" in classes else "archive_only")
             records.append({**record,
                 "routing": routing, "routing_label": ROUTING_LABELS[routing],
