@@ -142,6 +142,7 @@ def apply_prepared(db, prepared, payload, cfg):
 
 def recover_received(db, cfg):
     """Revalidate already received JSON locally, without another API request."""
+    diagnostics = []
     for attempt in rows(db, "SELECT * FROM api_attempts WHERE agent='backfill' AND state='ValueError' AND response!='' ORDER BY id"):
         try:
             response = json.loads(attempt["response"])
@@ -161,7 +162,12 @@ def recover_received(db, cfg):
                 item["complete_text"] = article["kind"] == "news" and article["content_kind"] == "full_article" and bool(item["body"]) and item["body"] == version["body"] and item["title"] == article["title"]
                 batch.append({"article": dict(article), "version": version, "input": item})
             prepared = prepare_batch(db, batch, result, cfg)
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            known = {"Recovered source is no longer current": "source_changed", "Recovered input differs from stored source": "source_changed",
+                     "歷史分流來源版本不符": "version_mismatch", "歷史分流節錄未逐字存在送入模型的對應文章": "quote_mismatch",
+                     "人物歸屬必須有姓名及逐字存在對應文字來源的必要節錄": "person_proof_invalid",
+                     "歷史分流缺篇、重複或混入其他文章": "article_ids_mismatch"}
+            diagnostics.append({"attempt": attempt["id"], "rejection": known.get(str(exc), "invalid_shape_or_response")})
             continue
         apply_prepared(db, prepared, payload, cfg)
         # Success settles this attempt exactly once, as normal accepted Gemini output does.
@@ -176,6 +182,9 @@ def recover_received(db, cfg):
             if inserted:
                 db.execute("UPDATE usage SET tokens=tokens+?,reserved_tokens=max(0,reserved_tokens-?) WHERE day=?", (tokens, reserve, day))
             db.execute("UPDATE api_attempts SET state='recovered' WHERE id=?", (attempt["id"],))
+        diagnostics.append({"attempt": attempt["id"], "recovered": len(prepared)})
+    if diagnostics:
+        setmeta(db, "backfill_recovery_diagnostics", jdump(diagnostics))
 
 
 def process_backfill(db, provider, cfg):

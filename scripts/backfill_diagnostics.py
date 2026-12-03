@@ -36,7 +36,8 @@ def report(db):
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             item["shape"] = "invalid_json_or_response"
         result.append(item)
-    return {"backfill_attempt_diagnostics": result}
+    recovery = db.execute("SELECT value FROM meta WHERE key='backfill_recovery_diagnostics'").fetchone()
+    return {"backfill_attempt_diagnostics": result, "recovery_diagnostics": json.loads(recovery[0]) if recovery else []}
 
 
 if __name__ == "__main__":
