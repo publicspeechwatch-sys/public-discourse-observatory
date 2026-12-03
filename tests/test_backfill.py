@@ -352,3 +352,19 @@ class BackfillTests(Base):
         self.assertEqual(uncertain["scope"], "headline")
         self.assertEqual(self.db.execute("SELECT count(*) FROM person_mentions").fetchone()[0], 2)
         self.assertFalse(any(s["article_id"] == affected for s in public_screenings(self.db)))
+
+    def test_person_headline_proof_does_not_change_reporter_screening_scope(self):
+        self.item.update(title="陳明出席活動", body="陳明出席社區活動。")
+        self.article()
+        request_backfill(self.db)
+        class PersonQuoteFallback(BatchProvider):
+            def generate(self, *args, **kwargs):
+                result = super().generate(*args, **kwargs)
+                result["articles"][0]["people"][0]["quote"] = "陳明的不存在於原文的發言"
+                return result
+        process_backfill(self.db, PersonQuoteFallback(), self.cfg)
+        self.assertEqual(progress(self.db)["completed"], 1)
+        screening = public_screenings(self.db)[0]
+        self.assertEqual(screening["scope"], "reporter")
+        self.assertEqual(screening["excerpt"], self.item["body"])
+        self.assertEqual(public_triage(self.db)[0]["scope"], "reporter")

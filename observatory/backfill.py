@@ -138,16 +138,16 @@ def prepare_batch(db, batch, result, cfg):
                 valid = person
             except ValueError:
                 valid = None
-                for scope, text in (("headline", source["input"]["title"]), ("reporter", source["input"]["body"])):
-                    text = normalize(text)
+                for person_scope, person_text in (("headline", source["input"]["title"]), ("reporter", source["input"]["body"])):
+                    person_text = normalize(person_text)
                     pattern = re.escape(name)
                     if name.isascii():
                         pattern = r"(?<![A-Za-z])" + pattern + r"(?![A-Za-z])"
-                    match = re.search(pattern, text)
+                    match = re.search(pattern, person_text)
                     if match:
                         position = match.start()
                         start = max(0, position - 25)
-                        valid = {"name": name, "scope": scope, "quote": text[start:start + max(80, len(name) + 25)]}
+                        valid = {"name": name, "scope": person_scope, "quote": person_text[start:start + max(80, len(name) + 25)]}
                         break
                 if valid is None:
                     issues += 1
