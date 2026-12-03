@@ -74,8 +74,12 @@ CREATE TABLE IF NOT EXISTS screenings(
  excerpt TEXT NOT NULL,excerpt_verified INTEGER NOT NULL,scope TEXT NOT NULL,text TEXT NOT NULL,
  claim_id TEXT REFERENCES claims(id),reused_check_id INTEGER REFERENCES checks(id),
  claim_type TEXT NOT NULL DEFAULT 'undetermined',target TEXT NOT NULL DEFAULT '',
- verification_types TEXT NOT NULL DEFAULT '[]',
+ verification_types TEXT NOT NULL DEFAULT '[]',speaker TEXT NOT NULL DEFAULT '',
  UNIQUE(batch_id,position));
+CREATE TABLE IF NOT EXISTS person_mentions(
+ article_id TEXT NOT NULL REFERENCES articles(id),version_hash TEXT NOT NULL,name TEXT NOT NULL,
+ scope TEXT NOT NULL,excerpt TEXT NOT NULL,method TEXT NOT NULL,created_at TEXT NOT NULL,
+ PRIMARY KEY(article_id,version_hash,name,method));
 CREATE TABLE IF NOT EXISTS occurrences(
  claim_id TEXT NOT NULL REFERENCES claims(id),article_id TEXT NOT NULL REFERENCES articles(id),
  version_hash TEXT NOT NULL,quote TEXT NOT NULL,context TEXT NOT NULL,start_seconds INTEGER,
@@ -132,8 +136,11 @@ def connect(path=None):
         db.execute("ALTER TABLE screenings ADD COLUMN target TEXT NOT NULL DEFAULT ''")
     if "verification_types" not in screening_columns:
         db.execute("ALTER TABLE screenings ADD COLUMN verification_types TEXT NOT NULL DEFAULT '[]'")
+    if "speaker" not in screening_columns:
+        db.execute("ALTER TABLE screenings ADD COLUMN speaker TEXT NOT NULL DEFAULT ''")
+    db.commit()
     if meta(db, "screening_schema") != "3":
-        db.execute("UPDATE articles SET extraction_state='pending' WHERE extraction_state='done' AND NOT EXISTS(SELECT 1 FROM screening_batches b WHERE b.article_id=articles.id AND b.version_hash=articles.current_hash AND b.classifier_version='screening-v3')")
+        db.execute("UPDATE articles SET extraction_state='pending' WHERE extraction_state='done' AND NOT EXISTS(SELECT 1 FROM screening_batches b WHERE b.article_id=articles.id AND b.version_hash=articles.current_hash AND b.classifier_version IN ('screening-v3','screening-v4'))")
         setmeta(db, "screening_schema", "3")
     return db
 

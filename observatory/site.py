@@ -14,7 +14,7 @@ from pathlib import Path
 from .core import ROOT, STATUSES, digest, jdump, meta, now, quota_day, rows
 from .screening import CLASSIFICATIONS, CLAIM_TYPES, eligible_claims_sql, public_screenings
 from .verification import VERIFICATION_TYPES, SPECS, CRITERIA_LABELS, clean_reviews
-from .people import ROLE_LABELS, build_people
+from .people import ROLE_LABELS, ROUTING_LABELS, build_people, current_mentions, sync_known_mentions
 
 
 def esc(value):
@@ -82,20 +82,23 @@ def export_data(db, cfg, sources):
     status["verification_counts"] = {label: sum(bool(s["is_current"]) and key in s["verification_types"] for s in screenings) for key, label in VERIFICATION_TYPES.items()}
     status["pending_claims"] = db.execute("SELECT count(*) FROM claims WHERE (status='尚未查核' OR recheck=1) AND " + eligible_claims_sql()).fetchone()[0]
     data = {"schema_version": 3, "generated_at": now(), "articles": articles, "claims": claims, "versions": versions, "observations": observations, "occurrences": rows(db, "SELECT * FROM occurrences"), "evidence": rows(db, "SELECT * FROM evidence"), "checks": rows(db, "SELECT * FROM checks ORDER BY id DESC"), "corrections": rows(db, "SELECT * FROM corrections ORDER BY id DESC"), "polarization": rows(db, "SELECT * FROM polarization"), "status": status, "runs": public_runs(db), "screenings": screenings}
+    data["person_mentions"] = current_mentions(db)
+    sync_known_mentions(db, data)
+    data["person_mentions"] = current_mentions(db)
     data["people"] = build_people(data)
     return data
 
 
 def people_directory(people, prefix="../"):
     if not people:
-        return '<p class="empty">尚待從初篩紀錄辨識人物。未完成初篩的報導仍保留於首頁。</p>'
+        return '<p class="empty">尚待從來源文字辨識人物。未完成初篩的報導仍保留於首頁。</p>'
     return ''.join(f'<a class="directory-card person-card" data-person-name="{esc(p["name"])}" href="{prefix}people/{p["id"]}/"><h2>{esc(p["name"])}</h2><p>{p["article_count"]} 筆相關報導</p><div class="person-card-counts"><span>發言主張 {p["speaker_claim_count"]}</span><span>被指涉主張 {p["target_claim_count"]}</span></div><span>查看人物紀錄</span></a>' for p in people)
 
 
 def person_content(person, data):
-    content = '<a class="back" href="../">人物分類</a>' + header("PERSON IN THE RECORD", person["name"], "區分發言者、被指涉人物與報導文字提及。這些關聯來自 AI 初篩與公開文字，請核對原始來源；不代表已確認本人原話或主張為真。同名人物尚未自動區分，別名不自動合併。")
+    content = '<a class="back" href="../">人物分類</a>' + header("PERSON IN THE RECORD", person["name"], "一般新聞、活動消息與意見也能歸屬人物，不必先建立查核主張。發言者、被指涉人物與文字提及分開呈現；歸屬不代表已核實原話或事實。同名人物尚未自動區分，別名不自動合併。")
     content += f'<div class="person-summary"><span><strong>{person["article_count"]}</strong> 相關報導</span><span><strong>{person["speaker_claim_count"]}</strong> 發言主張</span><span><strong>{person["target_claim_count"]}</strong> 被指涉主張</span></div>'
-    content += '<div class="person-filters"><label>人物關聯 <select id="person-role-filter"><option value="">全部關聯</option>' + ''.join(f'<option value="{key}">{label}</option>' for key, label in ROLE_LABELS.items()) + '</select></label><label>查核狀態 <select id="person-status-filter"><option value="">全部狀態</option>' + ''.join(f'<option>{esc(s)}</option>' for s in STATUSES) + '</select></label><p id="person-result-count" role="status"></p></div><div id="person-records">'
+    content += '<div class="person-filters"><label>人物關聯 <select id="person-role-filter"><option value="">全部關聯</option>' + ''.join(f'<option value="{key}">{label}</option>' for key, label in ROLE_LABELS.items()) + '</select></label><label>初篩處理 <select id="person-routing-filter"><option value="">全部處理方式</option>' + ''.join(f'<option value="{key}">{esc(label)}</option>' for key, label in ROUTING_LABELS.items()) + '</select></label><label>主張查核狀態 <select id="person-status-filter"><option value="">全部狀態</option>' + ''.join(f'<option>{esc(s)}</option>' for s in STATUSES) + '</select></label><p id="person-result-count" role="status"></p></div><p class="muted">僅歸檔表示本次有限初篩未擷取到可查核主張，不是全文免查認證。尚待初篩的報導也可以先有人物歸屬。</p><div id="person-records">'
     articles = {a["id"]: a for a in data["articles"]}
     claims = {c["id"]: c for c in data["claims"]}
     for record in person["records"]:
@@ -103,14 +106,18 @@ def person_content(person, data):
         related = [claims[cid] for cid in sorted(set(record["speaker_claim_ids"] + record["target_claim_ids"])) if cid in claims]
         statuses = sorted({c["status"] for c in related})
         event_url = '../../events/' + article["event_id"] + '/'
-        content += f'<article class="record person-record" data-roles="{" ".join(record["roles"])}" data-statuses="{esc("|".join(statuses))}"><div class="record-top"><p class="meta-line">{esc(article["source_name"])} · {esc(article["published_at"] or "時間未確認")}</p><div class="person-role-labels">' + ''.join(badge(ROLE_LABELS[r]) for r in record["roles"]) + '</div></div>'
+        content += f'<article class="record person-record" data-routing="{record["routing"]}" data-roles="{" ".join(record["roles"])}" data-statuses="{esc("|".join(statuses))}"><div class="record-top"><p class="meta-line">{esc(article["source_name"])} · {esc(article["published_at"] or "時間未確認")}</p><div class="person-role-labels">' + ''.join(badge(ROLE_LABELS[r]) for r in record["roles"]) + badge(record["routing_label"]) + '</div></div>'
         content += f'<h2><a href="{event_url}">{esc(article["title"])}</a></h2><p>{esc(article["excerpt"])}</p>'
         if related:
             content += '<ul class="person-claims">' + ''.join(f'<li><span>{"發言者關聯" if c["id"] in record["speaker_claim_ids"] else "被指涉關聯"}</span> · {badge(c["status"])}<p><a href="{event_url}#claim-{esc(c["id"])}">{esc(c["text"])}</a></p></li>' for c in related) + '</ul>'
         elif "mentioned" in record["roles"]:
-            content += '<p class="muted">僅在報導標題或公開節錄出現此姓名，歸屬尚待核對；未當成本人發言。</p>'
+            content += '<p class="muted">僅根據來源文字出現姓名建立關聯，未當成本人發言。</p>'
         else:
             content += '<p class="muted">人物出現在初篩紀錄中，目前沒有連結到可查核主張。</p>'
+        for attribution in record["attributions"]:
+            scope = "新聞標題" if attribution["scope"] == "headline" else "報導文字／轉述"
+            method = "已辨識姓名的文字比對" if attribution["method"] == "known_name" else "AI 人物擷取，節錄已逐字核對"
+            content += f'<details class="person-attribution"><summary>人物歸屬依據 · {scope}</summary><blockquote>{esc(attribution["excerpt"])}</blockquote><p>{method}；只證明來源有此文字，不代表內容為真。</p><small>來源版本 SHA-256 {esc(attribution["version_hash"])}</small></details>'
         content += f'<a class="small-link" href="{event_url}#screening">查看原始來源與初篩理由</a></article>'
     return content + '</div><p id="person-no-match" class="empty" hidden>沒有符合這組關聯與查核狀態的紀錄。</p>'
 
@@ -273,7 +280,7 @@ def build(db, cfg, sources, out=None):
     homepage = homepage.replace('<label class="compact-select">來源', '<label class="compact-select person-select">人物 <select id="person-filter"><option value="">全部人物</option>' + ''.join(f'<option value="{p["id"]}">{esc(p["name"])}</option>' for p in data["people"]) + '<option value="unidentified">尚待辨識人物</option></select></label><label class="compact-select">來源', 1)
     pages = {"": ("今日觀測", homepage),
         "search/": ("議題與主張搜尋", header("SEARCH THE RECORD", "議題與主張搜尋", "搜尋報導標題、人物、具體主張與證據。所有結果來自已收錄的公開紀錄。") + '<form id="search-form" class="search-form"><label for="query">關鍵字</label><input id="query" name="q" type="search" placeholder="輸入議題、人物或主張…"><select id="status-filter" aria-label="查核狀態"><option value="">所有查核狀態</option>' + ''.join(f'<option>{s}</option>' for s in STATUSES) + '</select><button class="button dark">搜尋</button></form><div id="search-results" aria-live="polite"></div>'),
-        "people/": ("人物分類", header("PEOPLE IN THE RECORD", "依人物查看言論與報導", "從已收錄初篩辨識人物，分開查看發言者、被指涉人物與報導文字提及。不提供人物誠信或極化排行榜；資料尚未辨識的人物不會預先填入。") + '<label class="people-search">搜尋人物 <input id="people-query" type="search" placeholder="輸入人物姓名" autocomplete="off"></label><p id="people-result-count" role="status"></p><div id="people-directory" class="directory">' + people_directory(data["people"]) + '</div><p id="people-no-match" class="empty" hidden>找不到這個姓名的現行人物分類；請到主張搜尋查看尚待辨識的報導。</p>'),
+        "people/": ("人物分類", header("PEOPLE IN THE RECORD", "依人物查看言論與報導", "一般新聞也能先歸屬人物；歸屬與查核必要性分開處理。分開查看發言者、被指涉人物與文字提及，並依初篩處理方式篩選。新姓名須有來源依據，不提供人物誠信或極化排行榜。") + '<label class="people-search">搜尋人物 <input id="people-query" type="search" placeholder="輸入人物姓名" autocomplete="off"></label><p id="people-result-count" role="status"></p><div id="people-directory" class="directory">' + people_directory(data["people"]) + '</div><p id="people-no-match" class="empty" hidden>找不到這個姓名的現行人物分類；請到主張搜尋查看尚待辨識的報導。</p>'),
         "media/": ("新聞與影音來源", header("SOURCE TRANSPARENCY", "新聞與影音來源", "公開端點、存取限制、授權備註及各項收集成功率。啟用或停用不代表對媒體立場的評價。") + '<div id="media"></div>'),
         "versions/": ("新聞版本追蹤", header("OBSERVED VERSIONS", "新聞版本追蹤", "內容以 SHA-256 比對。相同內容不重複保存；返回舊內容仍記錄觀察時間。不保證捕捉所有中間修改，也不推測修改動機。") + '<div id="versions"></div>'),
         "tools/": ("反極化研究與工具", header("BETTER PUBLIC CONVERSATIONS", "反極化研究與工具", "觀察文字如何形成群體概括、敵我二分與身分排斥。論述方式與事實真偽分開處理。") + '<div class="callout"><h2>先看語句，再看脈絡</h2><p>正常政策批評、反中、親中、支持或反對政府，都不構成自動判定依據。不分析內心動機，不評分、不排行。</p></div><h2>Meta AI 分析 Prompt</h2><p>複製後貼到 Threads，附上文字來源與日期。</p><button class="button dark" id="copy-prompt">複製完整 Prompt ↗</button><pre id="meta-prompt">' + esc(prompts["meta-ai"]) + '</pre><h2>已發布的論述分析</h2><div id="polarization-results"></div>'),
@@ -305,7 +312,7 @@ def build(db, cfg, sources, out=None):
     title, content = pages["data/"]
     pages["data/"] = (title, content + '<p><a href="../data/screenings.json" download>查核初篩 JSON ↓</a> · <a href="../data/screenings.csv" download>查核初篩 CSV ↓</a></p>')
     title, content = pages["methods/"]
-    pages["methods/"] = (title, content.replace('來源收集 → 主張擷取', '來源收集 → 查核必要性初篩及主張擷取') + '<p><a href="../screening/">查看四類初篩、理由與原文節錄 →</a></p>')
+    pages["methods/"] = (title, content.replace('來源收集 → 主張擷取', '來源收集 → 查核必要性初篩及主張擷取') + '<p><a href="../screening/">查看五類初篩、理由與原文節錄 →</a></p>')
     for person in data["people"]:
         pages[f'people/{person["id"]}/'] = (person["name"] + '｜人物紀錄', person_content(person, data))
     for path, (title, content) in pages.items():

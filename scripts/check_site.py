@@ -53,7 +53,7 @@ def check(root):
     if any("prompt" in r or "raw_response" in r for r in data["runs"]):
         errors.append("private runtime input/raw response exposed")
     for s in data.get("screenings", []):
-        if s["classification"] not in {"requires_check", "non_factual", "needs_context", "reused"} or not s["reason"].strip() or not 0 < len(s["excerpt"]) <= 120:
+        if s["classification"] not in {"requires_check", "non_factual", "routine_report", "needs_context", "reused"} or not s["reason"].strip() or not 0 < len(s["excerpt"]) <= 120:
             errors.append("invalid public screening record")
         if "body" in s or "prompt" in s:
             errors.append("private source text in screening export")
@@ -62,7 +62,11 @@ def check(root):
         if not isinstance(s.get("verification_types"), list) or any(t not in VERIFICATION_TYPES for t in s["verification_types"]):
             errors.append("invalid public verification aspects")
     article_ids = {a["id"] for a in data["articles"]}
+    article_hashes = {a["id"]: a["current_hash"] for a in data["articles"]}
     claim_ids = {c["id"] for c in data["claims"]}
+    for mention in data.get("person_mentions", []):
+        if mention["version_hash"] != article_hashes.get(mention["article_id"]) or not 0 < len(mention["excerpt"]) <= 120 or mention["name"] not in mention["excerpt"] or mention["scope"] not in {"headline", "reporter"} or mention["method"] not in {"extract", "known_name"}:
+            errors.append("invalid current person attribution")
     for person in data.get("people", []):
         if not re.fullmatch(r"[a-f0-9]{24}", person["id"]) or not (root / "people" / person["id"] / "index.html").is_file():
             errors.append("invalid person page")
@@ -73,6 +77,8 @@ def check(root):
                 errors.append("invalid person association")
             if set(record["speaker_claim_ids"] + record["target_claim_ids"]) - claim_ids:
                 errors.append("person links to unknown claim")
+            if record.get("routing") not in {"archive_only", "factual", "needs_context", "pending"}:
+                errors.append("invalid person screening routing")
     for key in ("GEMINI_API_KEY", "YOUTUBE_API_KEY"):
         secret = os.getenv(key)
         if secret and len(secret) > 10:

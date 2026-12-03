@@ -14,6 +14,7 @@ from .core import ROOT, STATUSES, digest, health, jdump, meta, normalize, now, q
 from .network import NetworkError, parse_article
 from .screening import CLASSIFIER_VERSION, CLAIM_TYPES, MODEL_CLASSES, eligible_claims_sql, pending_claims, public_screenings_for_claim, record_screening
 from .verification import VERIFICATION_TYPES, clean_reviews, normalize_types, required_types, requirements, review_gate
+from .people import prepare_mentions
 
 
 class Deferred(Exception):
@@ -55,7 +56,13 @@ def validated_output(result, agent):
             fields["verification_types"] = normalize_types(c.get("verification_types"), c["claim_type"])
             fields.update({"allegation": c.get("allegation") is True, "start_seconds": c.get("start_seconds") if type(c.get("start_seconds")) is int else None, "end_seconds": c.get("end_seconds") if type(c.get("end_seconds")) is int else None})
             screenings.append(fields)
-        return {"screenings": screenings, "video_accessible": result.get("video_accessible") is True}
+        people = result.get("people", [])
+        if not isinstance(people, list) or len(people) > 20 or any(not isinstance(p, dict) for p in people):
+            raise ValueError("人物歸屬必須是至多20項的陣列")
+        for p in people:
+            if not isinstance(p.get("name"), str) or not isinstance(p.get("quote"), str) or not 0 < len(p["quote"]) <= 120 or p.get("scope") not in ("headline", "reporter"):
+                raise ValueError("人物歸屬格式或節錄無效")
+        return {"screenings": screenings, "people": [{k: p[k] for k in ("name", "quote", "scope")} for p in people], "video_accessible": result.get("video_accessible") is True}
     if agent == "polarization":
         return {k: result.get(k) if isinstance(result.get(k), list) else [] for k in ("headline", "reporter", "limitations")}
     status = result.get("status")
@@ -178,6 +185,7 @@ def extract_claims(db, provider, article, version, cfg):
         if sum(c["classification"] == "requires_check" for c in result["screenings"]) > cfg["ai"]["max_claims_per_article"]:
             raise ValueError("事實主張超過本篇上限；保留待處理，不靜默截斷")
         prepared = [(c, record_screening(db, article, version, c, cfg)) for c in result["screenings"]]
+        mentions = prepare_mentions(result["people"], article, version)
     except ValueError as exc:
         raise Deferred(str(exc)) from exc
     input_hash = digest(jdump([payload, result, CLASSIFIER_VERSION, cfg["ai"]["model"]]))
@@ -193,7 +201,8 @@ def extract_claims(db, provider, article, version, cfg):
                 if screen["classification"] == "requires_check" and db.execute("SELECT 1 FROM checks WHERE claim_id=?", (cid,)).fetchone():
                     db.execute("UPDATE claims SET recheck=1,status='尚未查核',updated_at=? WHERE id=?", (now(), cid))
                     db.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", ("recheck_nonce:" + cid, "screening-batch:" + str(batch_id)))
-            db.execute("INSERT OR IGNORE INTO screenings(batch_id,position,classification,model_classification,reason,excerpt,excerpt_verified,scope,text,claim_id,reused_check_id,claim_type,target,verification_types) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (batch_id, position, screen["classification"], screen["model_classification"], screen["reason"], screen["excerpt"], screen["excerpt_verified"], screen["scope"], screen["text"], cid, screen["reused_check_id"], screen["claim_type"], screen["target"], jdump(screen["verification_types"])))
+            db.execute("INSERT OR IGNORE INTO screenings(batch_id,position,classification,model_classification,reason,excerpt,excerpt_verified,scope,text,claim_id,reused_check_id,claim_type,target,verification_types,speaker) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (batch_id, position, screen["classification"], screen["model_classification"], screen["reason"], screen["excerpt"], screen["excerpt_verified"], screen["scope"], screen["text"], cid, screen["reused_check_id"], screen["claim_type"], screen["target"], jdump(screen["verification_types"]), screen["speaker"]))
+        db.executemany("INSERT OR IGNORE INTO person_mentions VALUES(?,?,?,?,?,?,?)", mentions)
         db.execute("UPDATE articles SET extraction_state='done' WHERE id=?", (article["id"],))
 
 

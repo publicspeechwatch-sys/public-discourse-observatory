@@ -42,3 +42,25 @@ test('homepage person filter preserves unidentified reports as a separate choice
  nodes['#person-filter'].value='unidentified';nodes['#person-filter'].events.change();
  assert.doesNotMatch(nodes['#records'].innerHTML,/人物相關報導/);assert.match(nodes['#records'].innerHTML,/尚待辨識的報導/);
 });
+test('ordinary archived reports and pending screenings remain distinct in person filters',async()=>{
+ const entries=[element({dataset:{roles:'speaker',statuses:'',routing:'archive_only'}}),element({dataset:{roles:'mentioned',statuses:'',routing:'pending'}}),element({dataset:{roles:'target',statuses:'尚未查核',routing:'factual'}})];
+ const nodes=Object.fromEntries(['#person-records','#person-role-filter','#person-status-filter','#person-routing-filter','#person-result-count','#person-no-match'].map(s=>[s,element()]));
+ await load(nodes,{'.person-record':entries});
+ nodes['#person-routing-filter'].value='archive_only';nodes['#person-routing-filter'].events.change();
+ assert.deepEqual(entries.map(e=>e.hidden),[false,true,true]);
+ nodes['#person-status-filter'].value='尚未查核';nodes['#person-status-filter'].events.change();
+ assert.ok(entries.every(e=>e.hidden));
+ nodes['#person-status-filter'].value='';nodes['#person-routing-filter'].value='pending';nodes['#person-routing-filter'].events.change();
+ assert.deepEqual(entries.map(e=>e.hidden),[true,false,true]);
+ nodes['#person-role-filter'].value='speaker';nodes['#person-role-filter'].events.change();
+ assert.equal(nodes['#person-no-match'].hidden,false);
+ nodes['#person-role-filter'].value='';nodes['#person-routing-filter'].value='';nodes['#person-routing-filter'].events.change();
+ assert.ok(entries.every(e=>!e.hidden));
+});
+test('routine reports render as archived information rather than missing context',async()=>{
+ const nodes=Object.fromEntries(['#records','#source-filter','#load-more','#source-summary'].map(s=>[s,element()]));
+ const articles=[{id:'a',event_id:'ea',title:'活動資訊',kind:'news',source_name:'測試來源',excerpt:'節錄'}];
+ await load(nodes,{}, {articles,status:{source_health:[]},screenings:[{article_id:'a',is_current:true,classification:'routine_report',classification_label:'一般報導，僅歸檔'}]});
+ assert.match(nodes['#records'].innerHTML,/初篩：一般報導，僅歸檔/);
+ assert.doesNotMatch(nodes['#records'].innerHTML,/待補充脈絡|非事實主張/);
+});

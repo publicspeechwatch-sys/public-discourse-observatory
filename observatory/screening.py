@@ -5,14 +5,15 @@ from datetime import datetime, timezone
 from .core import digest, jdump, normalize, now, rows
 from .verification import VERIFICATION_TYPES, normalize_types
 
-CLASSIFIER_VERSION = "screening-v3"
+CLASSIFIER_VERSION = "screening-v4"
 CLASSIFICATIONS = {
     "requires_check": "需要查核",
     "non_factual": "非事實主張",
+    "routine_report": "一般報導，僅歸檔",
     "needs_context": "需補充脈絡",
     "reused": "沿用既有查核",
 }
-MODEL_CLASSES = {"requires_check", "non_factual", "needs_context"}
+MODEL_CLASSES = {"requires_check", "non_factual", "routine_report", "needs_context"}
 CLAIM_TYPES = {
     "person_accusation": "對個人的事實指控",
     "group_accusation": "對團體的事實指控",
@@ -20,6 +21,7 @@ CLAIM_TYPES = {
     **VERIFICATION_TYPES,
     "other_factual": "其他可驗證事實",
     "opinion": "意見或價值判斷",
+    "routine_information": "一般行程／活動資訊",
     "undetermined": "類型待確認",
 }
 PRIORITY_TYPES = {"person_accusation", "group_accusation", "past_statement_clarification"}
@@ -116,7 +118,9 @@ def record_screening(db, article, version, candidate, cfg):
         raise ValueError("非事實批評不能標成具體事實指控")
     if classification == "non_factual" and verification_types:
         raise ValueError("純意見不能冒充已拆出的事實查證面向")
-    if classification == "requires_check" and claim_type in ("opinion", "undetermined"):
+    if classification == "routine_report" and (claim_type != "routine_information" or verification_types or target):
+        raise ValueError("僅歸檔限一般資訊；指控、澄清或事實查證面向不能略過查核")
+    if classification == "requires_check" and claim_type in ("opinion", "undetermined", "routine_information"):
         raise ValueError("可查核主張必須標明事實類型")
     source = article["title"] if scope == "headline" else version["body"]
     video = article["kind"] == "youtube"
