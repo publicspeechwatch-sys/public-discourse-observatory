@@ -61,6 +61,18 @@ def check(root):
             errors.append("invalid public claim type")
         if not isinstance(s.get("verification_types"), list) or any(t not in VERIFICATION_TYPES for t in s["verification_types"]):
             errors.append("invalid public verification aspects")
+    article_ids = {a["id"] for a in data["articles"]}
+    claim_ids = {c["id"] for c in data["claims"]}
+    for person in data.get("people", []):
+        if not re.fullmatch(r"[a-f0-9]{24}", person["id"]) or not (root / "people" / person["id"] / "index.html").is_file():
+            errors.append("invalid person page")
+        if person["article_count"] != len({r["article_id"] for r in person["records"]}):
+            errors.append("person article count is duplicated")
+        for record in person["records"]:
+            if record["article_id"] not in article_ids or not record["roles"] or set(record["roles"]) - {"speaker", "target", "mentioned"}:
+                errors.append("invalid person association")
+            if set(record["speaker_claim_ids"] + record["target_claim_ids"]) - claim_ids:
+                errors.append("person links to unknown claim")
     for key in ("GEMINI_API_KEY", "YOUTUBE_API_KEY"):
         secret = os.getenv(key)
         if secret and len(secret) > 10:

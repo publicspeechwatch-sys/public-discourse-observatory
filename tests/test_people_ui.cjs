@@ -1,0 +1,44 @@
+// DOM doubles exercise the shipped frontend; no browser or external API is used.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {resolve}=require('node:path');
+const vm=require('node:vm');
+const source=readFileSync(resolve(__dirname,'../web/app.js'),'utf8');
+function element(extra={}){return Object.assign({value:'',hidden:false,textContent:'',innerHTML:'',dataset:{},events:{},addEventListener(type,fn){this.events[type]=fn;},append(){}},extra);}
+async function load(nodes,lists={},data={}){
+ const document={body:{dataset:{root:''}},querySelector:s=>nodes[s]||null,querySelectorAll:s=>lists[s]||[]};
+ const payload={articles:[],claims:[],people:[],screenings:[],occurrences:[],versions:[],...data};
+ await vm.runInNewContext(source,{document,fetch:async()=>({ok:true,json:async()=>payload}),URL,URLSearchParams,Intl,Date,setTimeout});
+}
+test('directory name search hides unrelated people and reports no matches',async()=>{
+ const cards=[element({dataset:{personName:'卓冠廷'}}),element({dataset:{personName:'盧秀燕'}})];
+ const nodes=Object.fromEntries(['#people-directory','#people-query','#people-result-count','#people-no-match'].map(s=>[s,element()]));
+ await load(nodes,{'#people-directory .person-card':cards});
+ assert.equal(nodes['#people-result-count'].textContent,'2 位已辨識人物');
+ nodes['#people-query'].value='盧';nodes['#people-query'].events.input();
+ assert.deepEqual(cards.map(c=>c.hidden),[true,false]);
+ nodes['#people-query'].value='不存在的姓名';nodes['#people-query'].events.input();
+ assert.equal(nodes['#people-no-match'].hidden,false);
+});
+test('role and status filters intersect and can be reset',async()=>{
+ const entries=[element({dataset:{roles:'speaker',statuses:'尚未查核'}}),element({dataset:{roles:'target',statuses:'尚未查核'}}),element({dataset:{roles:'mentioned',statuses:''}})];
+ const nodes=Object.fromEntries(['#person-records','#person-role-filter','#person-status-filter','#person-result-count','#person-no-match'].map(s=>[s,element()]));
+ await load(nodes,{'.person-record':entries});
+ nodes['#person-role-filter'].value='target';nodes['#person-role-filter'].events.change();
+ assert.deepEqual(entries.map(e=>e.hidden),[true,false,true]);
+ nodes['#person-status-filter'].value='證據不支持';nodes['#person-status-filter'].events.change();
+ assert.ok(entries.every(e=>e.hidden));assert.equal(nodes['#person-no-match'].hidden,false);
+ nodes['#person-role-filter'].value='';nodes['#person-status-filter'].value='';nodes['#person-role-filter'].events.change();
+ assert.ok(entries.every(e=>!e.hidden));assert.equal(nodes['#person-result-count'].textContent,'3 筆相關報導');
+});
+test('homepage person filter preserves unidentified reports as a separate choice',async()=>{
+ const nodes=Object.fromEntries(['#records','#source-filter','#person-filter','#load-more','#source-summary'].map(s=>[s,element()]));
+ const articles=[{id:'a',event_id:'ea',title:'人物相關報導',kind:'news',source_name:'測試來源',excerpt:'節錄'},{id:'b',event_id:'eb',title:'尚待辨識的報導',kind:'news',source_name:'測試來源',excerpt:'節錄'}];
+ await load(nodes,{}, {articles,status:{source_health:[]},people:[{id:'p',records:[{article_id:'a'}]}]});
+ assert.match(nodes['#records'].innerHTML,/人物相關報導/);assert.match(nodes['#records'].innerHTML,/尚待辨識的報導/);
+ nodes['#person-filter'].value='p';nodes['#person-filter'].events.change();
+ assert.match(nodes['#records'].innerHTML,/人物相關報導/);assert.doesNotMatch(nodes['#records'].innerHTML,/尚待辨識的報導/);
+ nodes['#person-filter'].value='unidentified';nodes['#person-filter'].events.change();
+ assert.doesNotMatch(nodes['#records'].innerHTML,/人物相關報導/);assert.match(nodes['#records'].innerHTML,/尚待辨識的報導/);
+});

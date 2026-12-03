@@ -2,6 +2,15 @@
 
 驗證日期：2026-11-30（Asia/Taipei）。完整來源 HTTP 觀察見 `source-verification.json`；遵守 robots 的正式 Python 收集器結果見 `live-probes/source-probe.json`。
 
+## 2026-12-03 人物分類增補
+
+- 新增首頁人物篩選、可搜尋的人物目錄、人物固定網址、角色／查核狀態篩選與事件頁人物連結。
+- 發言者、被指涉人物、純文字提及分開保存；僅將現行來源版本的初篩關聯用於目前分類。未知姓名、團體對象與一般事實的非人物分析對象不預先建立人物。
+- Python 回歸測試 101 項通過，涵蓋角色歸屬、從主張解析發言者、過期初篩、團體、重複計數、長姓名重疊、安全網址及靜態頁面／連結／sitemap。
+- Node 前端互動測試 3 項通過：人物姓名搜尋、角色與狀態交集／重設、首頁人物與待辨識報導篩選；JavaScript 語法通過。
+- 以當時已公開的 101 篇報導、4 筆主張建立預覽，辨識 2 位人物，116 個 HTML 的連結與私有欄位檢查通過。資料覆蓋仍受初篩進度限制。
+- 前端行為以 Node 互動測試驗證；本次未完成手動瀏覽器操作與手機實機 QA。
+
 ## 2026-12-03 正式發布增補
 
 - [正式網站](https://publicspeechwatch-sys.github.io/public-discourse-observatory/) 已公開，Pages Source 為 GitHub Actions。

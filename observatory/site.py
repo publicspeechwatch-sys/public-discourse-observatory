@@ -14,6 +14,7 @@ from pathlib import Path
 from .core import ROOT, STATUSES, digest, jdump, meta, now, quota_day, rows
 from .screening import CLASSIFICATIONS, CLAIM_TYPES, eligible_claims_sql, public_screenings
 from .verification import VERIFICATION_TYPES, SPECS, CRITERIA_LABELS, clean_reviews
+from .people import ROLE_LABELS, build_people
 
 
 def esc(value):
@@ -32,7 +33,7 @@ def document(title, content, cfg, prefix="", description="以原始證據、查�
     canonical = f'{site_url}/{path}' if site_url else ""
     canonical_tag = f'<link rel="canonical" href="{esc(canonical)}"><meta property="og:url" content="{esc(canonical)}">' if canonical else ""
     navigation = [("", "今日觀測"), ("screening/", "查核初篩"), ("search/", "主張搜尋"), ("people/", "人物"), ("media/", "來源"), ("versions/", "版本追蹤"), ("tools/", "反極化工具")]
-    nav = "".join(f'<a href="{prefix}{p or "./"}" {"aria-current=page" if path == p else ""}>{t}</a>' for p, t in navigation)
+    nav = "".join(f'<a href="{prefix}{p or "./"}" {"aria-current=page" if path == p or p == "people/" and path.startswith(p) else ""}>{t}</a>' for p, t in navigation)
     paused = '<div class="pause" role="status">發布已暫停｜目前保留既有紀錄，停止新增 AI 查核結果。</div>' if not cfg["publication"]["enabled"] else ""
     return f'''<!doctype html>
 <html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -80,7 +81,38 @@ def export_data(db, cfg, sources):
     status["pending_screening_articles"] = pending_articles
     status["verification_counts"] = {label: sum(bool(s["is_current"]) and key in s["verification_types"] for s in screenings) for key, label in VERIFICATION_TYPES.items()}
     status["pending_claims"] = db.execute("SELECT count(*) FROM claims WHERE (status='尚未查核' OR recheck=1) AND " + eligible_claims_sql()).fetchone()[0]
-    return {"schema_version": 3, "generated_at": now(), "articles": articles, "claims": claims, "versions": versions, "observations": observations, "occurrences": rows(db, "SELECT * FROM occurrences"), "evidence": rows(db, "SELECT * FROM evidence"), "checks": rows(db, "SELECT * FROM checks ORDER BY id DESC"), "corrections": rows(db, "SELECT * FROM corrections ORDER BY id DESC"), "polarization": rows(db, "SELECT * FROM polarization"), "status": status, "runs": public_runs(db), "screenings": screenings}
+    data = {"schema_version": 3, "generated_at": now(), "articles": articles, "claims": claims, "versions": versions, "observations": observations, "occurrences": rows(db, "SELECT * FROM occurrences"), "evidence": rows(db, "SELECT * FROM evidence"), "checks": rows(db, "SELECT * FROM checks ORDER BY id DESC"), "corrections": rows(db, "SELECT * FROM corrections ORDER BY id DESC"), "polarization": rows(db, "SELECT * FROM polarization"), "status": status, "runs": public_runs(db), "screenings": screenings}
+    data["people"] = build_people(data)
+    return data
+
+
+def people_directory(people, prefix="../"):
+    if not people:
+        return '<p class="empty">尚待從初篩紀錄辨識人物。未完成初篩的報導仍保留於首頁。</p>'
+    return ''.join(f'<a class="directory-card person-card" data-person-name="{esc(p["name"])}" href="{prefix}people/{p["id"]}/"><h2>{esc(p["name"])}</h2><p>{p["article_count"]} 筆相關報導</p><div class="person-card-counts"><span>發言主張 {p["speaker_claim_count"]}</span><span>被指涉主張 {p["target_claim_count"]}</span></div><span>查看人物紀錄</span></a>' for p in people)
+
+
+def person_content(person, data):
+    content = '<a class="back" href="../">人物分類</a>' + header("PERSON IN THE RECORD", person["name"], "區分發言者、被指涉人物與報導文字提及。這些關聯來自 AI 初篩與公開文字，請核對原始來源；不代表已確認本人原話或主張為真。同名人物尚未自動區分，別名不自動合併。")
+    content += f'<div class="person-summary"><span><strong>{person["article_count"]}</strong> 相關報導</span><span><strong>{person["speaker_claim_count"]}</strong> 發言主張</span><span><strong>{person["target_claim_count"]}</strong> 被指涉主張</span></div>'
+    content += '<div class="person-filters"><label>人物關聯 <select id="person-role-filter"><option value="">全部關聯</option>' + ''.join(f'<option value="{key}">{label}</option>' for key, label in ROLE_LABELS.items()) + '</select></label><label>查核狀態 <select id="person-status-filter"><option value="">全部狀態</option>' + ''.join(f'<option>{esc(s)}</option>' for s in STATUSES) + '</select></label><p id="person-result-count" role="status"></p></div><div id="person-records">'
+    articles = {a["id"]: a for a in data["articles"]}
+    claims = {c["id"]: c for c in data["claims"]}
+    for record in person["records"]:
+        article = articles[record["article_id"]]
+        related = [claims[cid] for cid in sorted(set(record["speaker_claim_ids"] + record["target_claim_ids"])) if cid in claims]
+        statuses = sorted({c["status"] for c in related})
+        event_url = '../../events/' + article["event_id"] + '/'
+        content += f'<article class="record person-record" data-roles="{" ".join(record["roles"])}" data-statuses="{esc("|".join(statuses))}"><div class="record-top"><p class="meta-line">{esc(article["source_name"])} · {esc(article["published_at"] or "時間未確認")}</p><div class="person-role-labels">' + ''.join(badge(ROLE_LABELS[r]) for r in record["roles"]) + '</div></div>'
+        content += f'<h2><a href="{event_url}">{esc(article["title"])}</a></h2><p>{esc(article["excerpt"])}</p>'
+        if related:
+            content += '<ul class="person-claims">' + ''.join(f'<li><span>{"發言者關聯" if c["id"] in record["speaker_claim_ids"] else "被指涉關聯"}</span> · {badge(c["status"])}<p><a href="{event_url}#claim-{esc(c["id"])}">{esc(c["text"])}</a></p></li>' for c in related) + '</ul>'
+        elif "mentioned" in record["roles"]:
+            content += '<p class="muted">僅在報導標題或公開節錄出現此姓名，歸屬尚待核對；未當成本人發言。</p>'
+        else:
+            content += '<p class="muted">人物出現在初篩紀錄中，目前沒有連結到可查核主張。</p>'
+        content += f'<a class="small-link" href="{event_url}#screening">查看原始來源與初篩理由</a></article>'
+    return content + '</div><p id="person-no-match" class="empty" hidden>沒有符合這組關聯與查核狀態的紀錄。</p>'
 
 
 def header(kicker, title, text):
@@ -119,6 +151,9 @@ def event_page(event_id, articles, data, cfg):
     active_claim_ids = {s["claim_id"] for s in data["screenings"] if s["article_id"] in ids and s["is_current"]}
     claims = [c for c in data["claims"] if c["id"] in active_claim_ids]
     body = '<a class="back" href="../../">← 返回今日觀測</a>' + header("EVENT RECORD / 事件紀錄", articles[0]["title"], "逐一查看原始來源、證據及公開分析。此為文字相似度初步合併的事件群組，不代表已確認同一事件。")
+    people = [p for p in data.get("people", []) if any(r["article_id"] in ids for r in p["records"])]
+    if people:
+        body += '<nav class="person-links" aria-label="此事件相關人物"><strong>相關人物</strong>' + ''.join(f'<a href="../../people/{p["id"]}/">{esc(p["name"])}</a>' for p in people) + '</nav>'
     body += '<div class="event-layout"><div class="event-content">'
     body += '<section id="original"><h2><span>01</span> 原始新聞</h2>'
     for a in articles:
@@ -215,6 +250,7 @@ def build(db, cfg, sources, out=None):
     (out / "data/status.json").write_text(jdump(data["status"]), encoding="utf-8")
     (out / "data/agents.json").write_text(jdump(data["runs"]), encoding="utf-8")
     (out / "data/screenings.json").write_text(jdump(data["screenings"]), encoding="utf-8")
+    (out / "data/people.json").write_text(jdump(data["people"]), encoding="utf-8")
     attempts = rows(db, "SELECT id,task_key,agent,round,model,template,input_hash,state,started_at,finished_at FROM api_attempts ORDER BY id")
     (out / "data/api-attempts.json").write_text(jdump(attempts), encoding="utf-8")
     for name in ("articles", "claims", "evidence", "observations", "corrections", "screenings"):
@@ -233,9 +269,11 @@ def build(db, cfg, sources, out=None):
 <section class="hero"><div><p class="eyebrow">FOLLOW THE EVIDENCE</p><h1>先看證據，<br>再下判斷<span>。</span></h1><p class="hero-description">追蹤公共言論，還原完整脈絡。<br>從原始新聞到查核歷程，讓每一個判斷都有依據。</p><a class="button dark" href="#latest">查看最新觀測 <span>↗</span></a><a class="text-link" href="charter/">閱讀查核憲章 →</a></div><div class="principle"><div class="orb" aria-hidden="true"><i></i><i></i><i></i><span>證據</span></div><div class="principle-foot"><span class="tiny-label">OUR STANDARD</span><p>同一把尺，適用所有立場。</p><a href="methods/">了解查核方法 ↗</a></div></div></section>
 <div class="stats" id="stats"><div><span>收錄報導與影音</span><strong>—</strong></div><div><span>已完成查核</span><strong>—</strong></div><div><span>待查核主張</span><strong>—</strong></div><div><span>啟用資料來源</span><strong>—</strong></div></div>
 <div class="content-layout"><section id="latest"><div class="section-heading"><div><p class="eyebrow">LATEST OBSERVATIONS</p><h2>最新觀測</h2></div><a href="search/">搜尋全部紀錄 ↗</a></div><div class="filter-bar"><div class="tabs" role="group" aria-label="內容類別"><button class="active" data-kind="all">全部</button><button data-kind="news">新聞</button><button data-kind="youtube">影音</button><button data-kind="checked">已有查核</button></div><label class="compact-select">來源 <select id="source-filter"><option value="">全部媒體</option></select></label></div><div id="records" aria-live="polite"><p class="muted">正在讀取公開紀錄…</p></div><button id="load-more" class="button outline" hidden>顯示更多紀錄</button></section><aside class="sidebar"><div class="note-panel"><span class="tiny-label">READING THIS SITE</span><h3>收錄 ≠ 已經查核</h3><p>每筆主張都會標示目前狀態。證據不足時，我們保留「無法判定」。</p><a href="methods/">八種查核狀態 →</a></div><div class="sidebar-block"><h3>一筆查核，如何形成？</h3><ol class="steps"><li><b>保留來源</b><span>原始報導與必要引述</span></li><li><b>六代理獨立分析</b><span>支持、反證、脈絡與來源</span></li><li><b>交叉檢驗證據</b><span>公開限制與未解分歧</span></li><li><b>持續追蹤修正</b><span>新聞版本與查核歷史</span></li></ol></div><div class="sidebar-block"><h3>來源運作狀態</h3><div id="source-summary"></div><a class="small-link" href="media/">查看收集成功率與缺漏 ↗</a></div><a class="tool-promo" href="tools/"><span>開放工具 ↗</span><h3>讓討論回到議題本身</h3><p>複製反極化分析 Prompt<br>在 Threads / Meta AI 使用。</p></a></aside></div>'''
+    homepage = homepage.replace('<div class="content-layout">', '<section class="people-overview"><div class="section-heading"><h2>依人物查看</h2><a href="people/">全部人物分類</a></div><p class="muted">發言者與被指涉人物分開呈現；尚待辨識的報導可於下方查看。</p><div class="directory">' + people_directory(data["people"][:6], "") + '</div></section><div class="content-layout">', 1)
+    homepage = homepage.replace('<label class="compact-select">來源', '<label class="compact-select person-select">人物 <select id="person-filter"><option value="">全部人物</option>' + ''.join(f'<option value="{p["id"]}">{esc(p["name"])}</option>' for p in data["people"]) + '<option value="unidentified">尚待辨識人物</option></select></label><label class="compact-select">來源', 1)
     pages = {"": ("今日觀測", homepage),
         "search/": ("議題與主張搜尋", header("SEARCH THE RECORD", "議題與主張搜尋", "搜尋報導標題、人物、具體主張與證據。所有結果來自已收錄的公開紀錄。") + '<form id="search-form" class="search-form"><label for="query">關鍵字</label><input id="query" name="q" type="search" placeholder="輸入議題、人物或主張…"><select id="status-filter" aria-label="查核狀態"><option value="">所有查核狀態</option>' + ''.join(f'<option>{s}</option>' for s in STATUSES) + '</select><button class="button dark">搜尋</button></form><div id="search-results" aria-live="polite"></div>'),
-        "people/": ("政治人物資料庫", header("PEOPLE IN THE RECORD", "政治人物資料庫", "只列出已收錄主張中可辨識的人物。新聞提及不代表已確認原話；不提供人物誠信或極化排行榜。") + '<div id="people" class="directory"></div>'),
+        "people/": ("人物分類", header("PEOPLE IN THE RECORD", "依人物查看言論與報導", "從已收錄初篩辨識人物，分開查看發言者、被指涉人物與報導文字提及。不提供人物誠信或極化排行榜；資料尚未辨識的人物不會預先填入。") + '<label class="people-search">搜尋人物 <input id="people-query" type="search" placeholder="輸入人物姓名" autocomplete="off"></label><p id="people-result-count" role="status"></p><div id="people-directory" class="directory">' + people_directory(data["people"]) + '</div><p id="people-no-match" class="empty" hidden>找不到這個姓名的現行人物分類；請到主張搜尋查看尚待辨識的報導。</p>'),
         "media/": ("新聞與影音來源", header("SOURCE TRANSPARENCY", "新聞與影音來源", "公開端點、存取限制、授權備註及各項收集成功率。啟用或停用不代表對媒體立場的評價。") + '<div id="media"></div>'),
         "versions/": ("新聞版本追蹤", header("OBSERVED VERSIONS", "新聞版本追蹤", "內容以 SHA-256 比對。相同內容不重複保存；返回舊內容仍記錄觀察時間。不保證捕捉所有中間修改，也不推測修改動機。") + '<div id="versions"></div>'),
         "tools/": ("反極化研究與工具", header("BETTER PUBLIC CONVERSATIONS", "反極化研究與工具", "觀察文字如何形成群體概括、敵我二分與身分排斥。論述方式與事實真偽分開處理。") + '<div class="callout"><h2>先看語句，再看脈絡</h2><p>正常政策批評、反中、親中、支持或反對政府，都不構成自動判定依據。不分析內心動機，不評分、不排行。</p></div><h2>Meta AI 分析 Prompt</h2><p>複製後貼到 Threads，附上文字來源與日期。</p><button class="button dark" id="copy-prompt">複製完整 Prompt ↗</button><pre id="meta-prompt">' + esc(prompts["meta-ai"]) + '</pre><h2>已發布的論述分析</h2><div id="polarization-results"></div>'),
@@ -268,10 +306,12 @@ def build(db, cfg, sources, out=None):
     pages["data/"] = (title, content + '<p><a href="../data/screenings.json" download>查核初篩 JSON ↓</a> · <a href="../data/screenings.csv" download>查核初篩 CSV ↓</a></p>')
     title, content = pages["methods/"]
     pages["methods/"] = (title, content.replace('來源收集 → 主張擷取', '來源收集 → 查核必要性初篩及主張擷取') + '<p><a href="../screening/">查看四類初篩、理由與原文節錄 →</a></p>')
+    for person in data["people"]:
+        pages[f'people/{person["id"]}/'] = (person["name"] + '｜人物紀錄', person_content(person, data))
     for path, (title, content) in pages.items():
         target = out / path / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(document(title, content, cfg, "../" if path else "", path=path), encoding="utf-8")
+        target.write_text(document(title, content, cfg, "../" * path.count("/"), path=path), encoding="utf-8")
     groups = defaultdict(list)
     for a in data["articles"]:
         groups[a["event_id"]].append(a)
