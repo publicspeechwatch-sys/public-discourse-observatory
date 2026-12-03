@@ -224,3 +224,29 @@ class BackfillTests(Base):
             run_ai(self.db, None, self.cfg, backfill_only=True)
         self.assertEqual(progress(self.db)["remaining"], 2)
         self.assertEqual(public_triage(self.db), [])
+
+    def test_repeated_rejected_provider_outputs_stop_before_more_requests(self):
+        from observatory.core import ROOT, now
+        self.articles(1)
+        request_backfill(self.db)
+        template = (ROOT / "prompts/backfill.md").read_text(encoding="utf-8")
+        for i in range(3):
+            self.db.execute("INSERT INTO api_attempts(task_key,agent,round,model,template,input_hash,prompt,state,started_at) VALUES(?,'backfill',0,'TEST',?,'hash','PRIVATE_PROMPT','ValueError',?)", (str(i), template, now()))
+        self.db.commit()
+        provider = BatchProvider()
+        with self.assertRaises(Deferred):
+            process_backfill(self.db, provider, self.cfg)
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(progress(self.db)["remaining"], 1)
+
+    def test_operational_diagnostics_never_publish_model_text_or_prompt(self):
+        import json
+        from observatory.core import now
+        from scripts.backfill_diagnostics import report
+        raw = json.dumps({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps({"private": "PRIVATE_MODEL_TEXT"})}]}}]})
+        self.db.execute("INSERT INTO api_attempts(task_key,agent,round,model,template,input_hash,prompt,state,started_at,response) VALUES('test','backfill',0,'TEST','template','hash','PRIVATE_PROMPT','ValueError',?,?)", (now(), raw))
+        self.db.commit()
+        diagnostic = json.dumps(report(self.db))
+        self.assertNotIn("PRIVATE_MODEL_TEXT", diagnostic)
+        self.assertNotIn("PRIVATE_PROMPT", diagnostic)
+        self.assertIn('"shape": "invalid"', diagnostic)

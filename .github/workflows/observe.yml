@@ -138,6 +138,9 @@ jobs:
           else
             python -m observatory run
           fi
+      - name: Report safe backfill diagnostics
+        if: always() && steps.pipeline.outcome != 'skipped'
+        run: python scripts/backfill_diagnostics.py state/observatory.sqlite
       - name: Encrypt complete state (including unfinished work)
         id: seal
         if: always() && steps.pipeline.outcome != 'skipped' && env.GEMINI_API_KEY != '' && (steps.previous.outputs.id == '' || steps.restore.outcome == 'success')

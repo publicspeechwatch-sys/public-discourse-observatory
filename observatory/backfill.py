@@ -116,6 +116,10 @@ def prepare_batch(db, batch, result, cfg):
 def process_backfill(db, provider, cfg):
     # Lazy import keeps the provider and its existing quota/cache machinery shared.
     from .ai import Deferred, extract_claims
+    template = (ROOT / "prompts/backfill.md").read_text(encoding="utf-8")
+    recent = rows(db, "SELECT state FROM api_attempts WHERE agent='backfill' AND template=? ORDER BY id DESC LIMIT 3", (template,))
+    if len(recent) == 3 and all(r["state"] in {"ValueError", "not_accepted"} for r in recent):
+        raise Deferred("歷史補處理連續輸出未通過驗證，已停止重複請求，等待修正；原新聞保留待處理")
     for _ in range(cfg["backfill"]["max_batches_per_run"]):
         batch = next_batch(db, cfg)
         if not batch:
@@ -123,7 +127,7 @@ def process_backfill(db, provider, cfg):
         payload = {"articles": [b["input"] for b in batch]}
         task = "historical-backfill-v1:" + digest(jdump(payload))
         try:
-            result = provider.generate(task, "backfill", 0, (ROOT / "prompts/backfill.md").read_text(encoding="utf-8"), payload)
+            result = provider.generate(task, "backfill", 0, template, payload)
         except Deferred as exc:
             if exc.reduce_batch and len(batch) > 1:
                 setmeta(db, "backfill_batch_size", str(max(1, len(batch) // 2)))
