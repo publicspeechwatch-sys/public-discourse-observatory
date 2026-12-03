@@ -33,6 +33,18 @@ def progress(db):
 
 
 def public_triage(db):
+    # Repair the previous scope-shadowing bug by appending a corrected record;
+    # keep the original triage row and classification history intact.
+    candidates = rows(db, """SELECT t.*,a.title FROM article_triage t JOIN articles a ON a.id=t.article_id
+        WHERE t.version_hash=a.current_hash AND t.scope!='headline'
+        AND t.reason LIKE '%以下節錄改用實際標題%'
+        AND t.id=(SELECT max(n.id) FROM article_triage n WHERE n.article_id=t.article_id AND n.version_hash=t.version_hash)""")
+    with db:
+        for record in candidates:
+            if record["excerpt"] != normalize(record["title"])[:120]:
+                continue
+            db.execute("INSERT OR IGNORE INTO article_triage(article_id,version_hash,classification,model_classification,reason,excerpt,scope,model,input_hash,created_at) VALUES(?,?,?,?,?,?,'headline',?,?,?)",
+                       (record["article_id"], record["version_hash"], record["classification"], record["model_classification"], record["reason"], record["excerpt"], record["model"], digest("repair-headline-scope:" + record["input_hash"]), now()))
     result = rows(db, """SELECT t.* FROM article_triage t JOIN articles a ON a.id=t.article_id
         WHERE t.version_hash=a.current_hash AND a.availability='available'
         AND t.id=(SELECT max(n.id) FROM article_triage n WHERE n.article_id=t.article_id AND n.version_hash=t.version_hash)

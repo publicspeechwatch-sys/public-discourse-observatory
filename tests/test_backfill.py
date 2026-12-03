@@ -368,3 +368,16 @@ class BackfillTests(Base):
         self.assertEqual(screening["scope"], "reporter")
         self.assertEqual(screening["excerpt"], self.item["body"])
         self.assertEqual(public_triage(self.db)[0]["scope"], "reporter")
+
+    def test_old_fallback_scope_is_repaired_once_and_original_row_preserved(self):
+        from observatory.core import now
+        self.articles(1)
+        article = dict(self.db.execute("SELECT * FROM articles").fetchone())
+        self.db.execute("INSERT INTO article_triage(article_id,version_hash,classification,model_classification,reason,excerpt,scope,model,input_hash,created_at) VALUES(?,?,'needs_context','routine_report','以下節錄改用實際標題',?,'reporter','TEST','hash',?)", (article["id"], article["current_hash"], article["title"], now()))
+        self.db.commit()
+        fixed = public_triage(self.db)[0]
+        self.assertEqual(fixed["scope"], "headline")
+        self.assertEqual(fixed["classification"], "needs_context")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM article_triage").fetchone()[0], 2)
+        public_triage(self.db)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM article_triage").fetchone()[0], 2)

@@ -67,6 +67,8 @@ def check(root):
     for triage in data.get("article_triage", []):
         if triage["version_hash"] != article_hashes.get(triage["article_id"]) or triage["classification"] not in {"routine_report", "non_factual", "requires_check", "needs_context"} or not triage["reason"].strip() or not 0 < len(triage["excerpt"]) <= 120:
             errors.append("invalid current article triage")
+        if "以下節錄改用實際標題" in triage["reason"] and triage["scope"] != "headline":
+            errors.append("fallback headline excerpt has incorrect scope")
     backfill = data["status"].get("backfill")
     if backfill and backfill["total"] != sum(backfill[k] for k in ("completed", "remaining", "needs_review", "unavailable")):
         errors.append("invalid historical backfill progress")
