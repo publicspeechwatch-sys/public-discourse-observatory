@@ -142,12 +142,15 @@ class BackfillTests(Base):
         wrong = copy.deepcopy(good); wrong["articles"][0]["version_hash"] = "old"
         quote = copy.deepcopy(good); quote["articles"][0]["quote"] = "不存在此篇的文字"
         person = copy.deepcopy(good); person["articles"][0]["people"][0]["name"] = "王建強"
-        for bad in (missing, duplicate, wrong, quote, person):
+        for bad in (missing, duplicate, wrong, quote):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 prepare_batch(self.db, batch, bad, self.cfg)
         self.assertEqual(public_triage(self.db), [])
         self.assertEqual(public_screenings(self.db), [])
         self.assertEqual(progress(self.db)["remaining"], 2)
+        prepared = prepare_batch(self.db, batch, person, self.cfg)
+        self.assertEqual(prepared[0][1]["people"], [])
+        self.assertIn("未建立歸屬", prepared[0][1]["reason"])
 
     def test_changed_version_is_used_and_old_triage_not_published(self):
         self.articles(1)
@@ -282,5 +285,16 @@ class BackfillTests(Base):
             prepared = prepare_batch(self.db, batch, validated_output(wrapper, "backfill"), self.cfg)
             self.assertEqual(len(prepared), 1)
         result["articles"][0]["people"][0]["quote"] = "來源不存在的姓名"
-        with self.assertRaises(ValueError):
-            prepare_batch(self.db, batch, result, self.cfg)
+        prepared = prepare_batch(self.db, batch, result, self.cfg)
+        self.assertTrue(all(p["quote"] in batch[0]["input"]["body"] for p in prepared[0][1]["people"]))
+
+    def test_invalid_person_does_not_discard_other_verified_people_or_article_triage(self):
+        self.articles(1)
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        result = BatchProvider().generate("", "backfill", 0, "", {"articles": [b["input"] for b in batch]})
+        result["articles"][0]["people"] += [{"name": "行政院", "scope": "reporter", "quote": "行政院"}, {"name": "王建強", "scope": "reporter", "quote": "王建強"}]
+        prepared = prepare_batch(self.db, batch, result, self.cfg)
+        self.assertEqual([p["name"] for p in prepared[0][1]["people"]], ["陳明"])
+        self.assertEqual(prepared[0][1]["classification"], "routine_report")
+        self.assertEqual(len(prepared[0][2]), 1)

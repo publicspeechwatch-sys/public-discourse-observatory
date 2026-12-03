@@ -1,9 +1,10 @@
 """Version-bound historical person attribution and conservative article triage."""
 import json
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from .core import ROOT, digest, jdump, meta, normalize, now, rows, setmeta
-from .people import prepare_mentions
+from .people import person_name, prepare_mentions
 from .screening import public_screenings
 
 CLASSES = {"routine_report", "non_factual", "requires_check", "needs_context"}
@@ -109,14 +110,45 @@ def prepare_batch(db, batch, result, cfg):
         text = source["input"]["title"] if item["scope"] == "headline" else source["input"]["body"]
         if quote not in normalize(text):
             raise ValueError("歷史分流節錄未逐字存在送入模型的對應文章")
-        # Person proof must be in this article AND in the text actually supplied.
-        mentions = prepare_mentions(item["people"], {**article, "title": source["input"]["title"]}, {**version, "body": source["input"]["body"]})
+        # Name discovery and article triage are independent. Ignore non-person
+        # candidates; build literal proof locally when the proposed quote fails.
+        valid_people, mentions, issues = [], [], 0
+        supplied_article = {**article, "title": source["input"]["title"]}
+        supplied_version = {**version, "body": source["input"]["body"]}
+        for person in item["people"]:
+            name = person_name(person["name"])
+            if not name:
+                continue
+            try:
+                proof = prepare_mentions([person], supplied_article, supplied_version)
+                valid = person
+            except ValueError:
+                valid = None
+                for scope, text in (("headline", source["input"]["title"]), ("reporter", source["input"]["body"])):
+                    text = normalize(text)
+                    pattern = re.escape(name)
+                    if name.isascii():
+                        pattern = r"(?<![A-Za-z])" + pattern + r"(?![A-Za-z])"
+                    match = re.search(pattern, text)
+                    if match:
+                        position = match.start()
+                        start = max(0, position - 25)
+                        valid = {"name": name, "scope": scope, "quote": text[start:start + max(80, len(name) + 25)]}
+                        break
+                if valid is None:
+                    issues += 1
+                    continue
+                proof = prepare_mentions([valid], supplied_article, supplied_version)
+            valid_people.append(valid)
+            mentions.extend(proof)
         decision, reason = item["classification"], normalize(item["reason"])
+        if issues:
+            reason += f"；{issues}筆人物候選未通過來源核對，未建立歸屬。"
         if article["id"] in factual:
             decision, reason = "requires_check", "既有現行初篩含待查事實，保留原查核流程。模型分流理由：" + reason
         elif not source["input"]["complete_text"] and decision in {"routine_report", "non_factual"}:
             decision, reason = "needs_context", "來源非完整新聞文字或本輪輸入已截斷，不直接歸檔。模型分流理由：" + reason
-        prepared.append((source, {**item, "classification": decision, "model_classification": item["classification"], "reason": reason, "quote": quote}, mentions))
+        prepared.append((source, {**item, "people": valid_people, "classification": decision, "model_classification": item["classification"], "reason": reason, "quote": quote}, mentions))
     return prepared
 
 
