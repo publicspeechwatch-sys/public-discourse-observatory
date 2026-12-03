@@ -10,7 +10,7 @@ function fixture(){
 test('publishes the exact uploaded artifact without listing ambiguous metadata',async()=>{
  const f=fixture();await deploy(f);assert.equal(f.outputs.status,'succeed');assert.equal(f.outputs.page_url,'https://example.org/');assert.ok(f.calls.includes('masked'));
  const creation=f.calls.find(c=>Array.isArray(c)&&c[0].startsWith('POST'));
- assert.equal(creation[1].artifact_id,'456');assert.equal(creation[1].pages_build_version,'abc');
+ assert.equal(creation[1].artifact_id,456);assert.equal(creation[1].pages_build_version,'abc');
 });
 test('rejects artifacts from another run or commit before requesting OIDC',async()=>{
  for(const change of [{id:999,head_sha:'abc'},{id:123,head_sha:'other'}]){const f=fixture();f.artifact.workflow_run=change;await assert.rejects(deploy(f),/does not match/);assert.ok(!f.calls.includes('oidc'));}

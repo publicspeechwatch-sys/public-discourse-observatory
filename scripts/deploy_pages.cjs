@@ -10,7 +10,9 @@ module.exports=async function deployPages({github,core,context,artifactId,sleep=
  }
  if(artifact.name!=='github-pages'||artifact.expired||artifact.workflow_run?.id!==context.runId||artifact.workflow_run?.head_sha!==context.sha)throw new Error('Website artifact does not match this workflow and commit');
  const token=await core.getIDToken();core.setSecret(token);
- const created=(await github.request('POST /repos/{owner}/{repo}/pages/deployments',{...repo,artifact_id:String(artifact.id),pages_build_version:context.sha,oidc_token:token})).data;
+ let created;
+ try{created=(await github.request('POST /repos/{owner}/{repo}/pages/deployments',{...repo,artifact_id:Number(artifact.id),pages_build_version:context.sha,oidc_token:token})).data;}
+ catch(error){throw new Error('Pages deployment request failed: HTTP '+(error.status||'unavailable'));}
  const deploymentId=created.id||created.status_url?.split('/').pop()||context.sha;
  const finalErrors=new Set(['deployment_failed','deployment_perms_error','deployment_content_failed','deployment_cancelled','deployment_lost']);
  const started=Date.now();let failures=0;
