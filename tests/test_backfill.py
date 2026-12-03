@@ -142,12 +142,15 @@ class BackfillTests(Base):
         wrong = copy.deepcopy(good); wrong["articles"][0]["version_hash"] = "old"
         quote = copy.deepcopy(good); quote["articles"][0]["quote"] = "不存在此篇的文字"
         person = copy.deepcopy(good); person["articles"][0]["people"][0]["name"] = "王建強"
-        for bad in (missing, duplicate, wrong, quote):
+        for bad in (missing, duplicate, wrong):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 prepare_batch(self.db, batch, bad, self.cfg)
         self.assertEqual(public_triage(self.db), [])
         self.assertEqual(public_screenings(self.db), [])
         self.assertEqual(progress(self.db)["remaining"], 2)
+        uncertain = prepare_batch(self.db, batch, quote, self.cfg)
+        self.assertEqual(uncertain[0][1]["classification"], "needs_context")
+        self.assertEqual(uncertain[0][1]["quote"], batch[0]["input"]["title"])
         prepared = prepare_batch(self.db, batch, person, self.cfg)
         self.assertEqual(prepared[0][1]["people"], [])
         self.assertIn("未建立歸屬", prepared[0][1]["reason"])
@@ -209,7 +212,7 @@ class BackfillTests(Base):
         class InvalidQuote(BatchProvider):
             def generate(self, *args, **kwargs):
                 result = super().generate(*args, **kwargs)
-                result["articles"][0]["quote"] = "來源沒有這句話"
+                result["articles"][0]["version_hash"] = "wrong-version"
                 return result
         for _ in range(3):
             with self.assertRaises(Deferred):
@@ -324,3 +327,28 @@ class BackfillTests(Base):
             process_backfill(self.db, provider, self.cfg)
         self.assertEqual(provider.calls, [])
         self.assertEqual(progress(self.db)["remaining"], 1)
+
+    def test_received_bad_quote_keeps_people_as_needs_context_without_double_charging(self):
+        import json
+        from observatory.ai import Gemini
+        from observatory.core import ROOT
+        ids = self.articles(2)
+        request_backfill(self.db)
+        batch = next_batch(self.db, self.cfg)
+        payload = {"articles": [b["input"] for b in batch]}
+        result = BatchProvider().generate("", "backfill", 0, "", payload)
+        affected = result["articles"][0]["id"]
+        result["articles"][0]["quote"] = "不存在於原文的節錄"
+        class Transport:
+            def request(self, *args, **kwargs):
+                return json.dumps({"usageMetadata": {"totalTokenCount": 100}, "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps(result)}]}}]}), {}
+        Gemini(self.db, Transport(), self.cfg, key="TEST_ONLY").generate("test", "backfill", 0, (ROOT / "prompts/backfill.md").read_text(encoding="utf-8"), payload)
+        usage = dict(self.db.execute("SELECT * FROM usage").fetchone())
+        recover_received(self.db, self.cfg)
+        self.assertEqual(dict(self.db.execute("SELECT * FROM usage").fetchone()), usage)
+        self.assertEqual(progress(self.db)["completed"], 2)
+        uncertain = next(t for t in public_triage(self.db) if t["article_id"] == affected)
+        self.assertEqual(uncertain["classification"], "needs_context")
+        self.assertEqual(uncertain["scope"], "headline")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM person_mentions").fetchone()[0], 2)
+        self.assertFalse(any(s["article_id"] == affected for s in public_screenings(self.db)))

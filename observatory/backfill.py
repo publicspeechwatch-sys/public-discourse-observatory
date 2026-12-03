@@ -118,8 +118,12 @@ def prepare_batch(db, batch, result, cfg):
             raise ValueError("歷史分流來源版本不符")
         quote = normalize(item["quote"])
         text = source["input"]["title"] if item["scope"] == "headline" else source["input"]["body"]
-        if quote not in normalize(text):
-            raise ValueError("歷史分流節錄未逐字存在送入模型的對應文章")
+        quote_valid = quote in normalize(text)
+        scope = item["scope"]
+        if not quote_valid:
+            # A bad model quote cannot certify archival eligibility. Preserve
+            # literal source context and independently verified people instead.
+            scope, quote = "headline", normalize(source["input"]["title"])[:120]
         # Name discovery and article triage are independent. Ignore non-person
         # candidates; build literal proof locally when the proposed quote fails.
         valid_people, mentions, issues = [], [], 0
@@ -152,13 +156,15 @@ def prepare_batch(db, batch, result, cfg):
             valid_people.append(valid)
             mentions.extend(proof)
         decision, reason = item["classification"], normalize(item["reason"])
+        if not quote_valid:
+            decision, reason = "needs_context", "模型的新聞級節錄未逐字符合來源，保留人物歸屬並待補脈絡；以下節錄改用實際標題。模型分流理由：" + reason
         if issues:
             reason += f"；{issues}筆人物候選未通過來源核對，未建立歸屬。"
         if article["id"] in factual:
             decision, reason = "requires_check", "既有現行初篩含待查事實，保留原查核流程。模型分流理由：" + reason
         elif not source["input"]["complete_text"] and decision in {"routine_report", "non_factual"}:
             decision, reason = "needs_context", "來源非完整新聞文字或本輪輸入已截斷，不直接歸檔。模型分流理由：" + reason
-        prepared.append((source, {**item, "people": valid_people, "classification": decision, "model_classification": item["classification"], "reason": reason, "quote": quote}, mentions))
+        prepared.append((source, {**item, "people": valid_people, "classification": decision, "model_classification": item["classification"], "reason": reason, "quote": quote, "scope": scope}, mentions))
     return prepared
 
 
@@ -185,7 +191,7 @@ def apply_prepared(db, prepared, payload, cfg):
 def recover_received(db, cfg):
     """Revalidate already received JSON locally, without another API request."""
     diagnostics = []
-    for attempt in rows(db, "SELECT * FROM api_attempts WHERE agent='backfill' AND state='ValueError' AND response!='' ORDER BY id"):
+    for attempt in rows(db, "SELECT * FROM api_attempts WHERE agent='backfill' AND state IN ('ValueError','accepted') AND response!='' ORDER BY id"):
         try:
             response = json.loads(attempt["response"])
             candidate = response.get("candidates", [{}])[0]
@@ -204,6 +210,9 @@ def recover_received(db, cfg):
                 item["complete_text"] = article["kind"] == "news" and article["content_kind"] == "full_article" and bool(item["body"]) and item["body"] == version["body"] and item["title"] == article["title"]
                 batch.append({"article": dict(article), "version": version, "input": item})
             prepared = prepare_batch(db, batch, result, cfg)
+            prepared = [p for p in prepared if db.execute("SELECT 1 FROM historical_backfill WHERE article_id=? AND state IN ('pending','needs_review')", (p[0]["article"]["id"],)).fetchone()]
+            if not prepared:
+                continue
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
             known = {"Recovered source is no longer current": "source_changed", "Recovered input differs from stored source": "source_changed",
                      "歷史分流來源版本不符": "version_mismatch", "歷史分流節錄未逐字存在送入模型的對應文章": "quote_mismatch",
